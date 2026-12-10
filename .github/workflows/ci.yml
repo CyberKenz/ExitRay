@@ -114,7 +114,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Full-history scan via the official image. gitleaks-action builds a
+      # log range from the push event, which breaks on the root commit
+      # (no parent); a direct detect avoids that range entirely.
       - name: Secret scan (gitleaks)
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest detect --source /repo --config /repo/.gitleaks.toml --no-banner

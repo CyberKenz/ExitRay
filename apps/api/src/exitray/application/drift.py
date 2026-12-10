@@ -8,15 +8,15 @@ from decimal import Decimal
 from typing import Any
 
 
-def hash_device_id(device_id: str, secret: str = "") -> str:
+def hash_device_id(device_id: str, pepper: str = "") -> str:
     """Hash device ID for secure server storage.
 
-    With a secret configured (production), HMAC-SHA256 with the
-    DEVICE_SECRET pepper; without one (dev), plain SHA-256.
+    With a pepper configured (production DEVICE_SECRET), HMAC-SHA256;
+    without one (dev), plain SHA-256.
     """
     payload = device_id.encode("utf-8")
-    if secret:
-        return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    if pepper:
+        return hmac.new(pepper.encode("utf-8"), payload, hashlib.sha256).hexdigest()
     return hashlib.sha256(payload).hexdigest()
 
 
