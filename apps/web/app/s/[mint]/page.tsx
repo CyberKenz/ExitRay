@@ -70,7 +70,8 @@ export default function SharePage() {
     setError(null);
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 45000);
+    // 120s: free-tier backend may sleep; wake can exceed 45s.
+    const timeout = setTimeout(() => controller.abort(), 120000);
 
     fetch(`${API_BASE}/v1/share/mint/${encodeURIComponent(mint)}`, {
       signal: controller.signal,

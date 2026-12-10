@@ -174,6 +174,14 @@ app.add_middleware(
     ],
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "X-Device-ID", "Idempotency-Key", "Last-Event-ID"],
+    # Vercel preview deployments for this project (branch URLs such as
+    # exitray-git-main-<team>.vercel.app) are allowed by regex.
+    # Override with CORS_ORIGIN_REGEX (empty string disables).
+    allow_origin_regex=os.environ.get(
+        "CORS_ORIGIN_REGEX",
+        r"https://exitray(-[a-z0-9-]+)?-cyberkenzs-projects\.vercel\.app",
+    )
+    or None,
 )
 
 REPORT_CACHE_TTL_S = 60

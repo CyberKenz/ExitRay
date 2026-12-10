@@ -45,3 +45,30 @@ def test_rate_limit_returns_problem_json(monkeypatch) -> None:
     assert body["status"] == 429
 
     main._rate_buckets.clear()
+
+
+def test_cors_allows_vercel_preview_origin() -> None:
+    client = TestClient(main.app)
+    origin = "https://exitray-git-main-cyberkenzs-projects.vercel.app"
+    response = client.options(
+        "/v1/quota",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-device-id",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+def test_cors_rejects_unknown_vercel_origin() -> None:
+    client = TestClient(main.app)
+    response = client.options(
+        "/v1/quota",
+        headers={
+            "Origin": "https://exitray-evil.vercel.app",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert "access-control-allow-origin" not in response.headers

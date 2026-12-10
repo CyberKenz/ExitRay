@@ -109,7 +109,8 @@ export default function Home() {
     setStatus({ kind: "scanning", mint: target });
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 45000);
+    // 120s: free-tier backend may sleep; wake + auto-detect can exceed 45s.
+    const timeout = setTimeout(() => controller.abort(), 120000);
     let outcome: "ready" | "error" = "error";
 
     try {
