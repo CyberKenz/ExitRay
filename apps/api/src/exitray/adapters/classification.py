@@ -8,30 +8,16 @@ from exitray.adapters.helius import HeliusDeepScanAdapter
 from exitray.config import load_risk_config
 from exitray.ports.deep import AccountInfo, ClassificationProvider, ClassifiedHolder, HolderInfo
 
-# Known address registry (loaded from config/known_addresses.yaml in production)
-# For MVP, hardcoded minimal set; production loads from DB seeded by snapshot writer.
+# Known address registry.
+# TODO(H-03 follow-up): load from the known_addresses DB table (seeded by
+# worker/seed_known_addresses.py) instead of hardcoded sets. Until then
+# only publicly verifiable program/wallet ids are listed; unverified
+# vanity-pattern entries (e.g. *Wallet111..., 8888...) were removed in
+# the launch-hardening pass because they could not be verified.
 CEX_HOT_WALLETS: set[str] = {
-    # Binance
+    # Binance hot wallet (widely published Solana address; re-verify
+    # against exchange-published addresses before relying on it).
     "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUuXqyS",
-    "8888888888888888888888888888888888888888888888888888888888888888",
-    # Coinbase
-    "CoinbaseWallet111111111111111111111111111111111111111111111111111111",
-    # Kraken
-    "KrakenWallet111111111111111111111111111111111111111111111111111111111111",
-    # Bybit
-    "BybitWallet111111111111111111111111111111111111111111111111111111111111111",
-    # OKX
-    "OKXWallet11111111111111111111111111111111111111111111111111111111111111111",
-    # KuCoin
-    "KuCoinWallet11111111111111111111111111111111111111111111111111111111111111111",
-    # Huobi/HTX
-    "HuobiWallet111111111111111111111111111111111111111111111111111111111111111111",
-    # Gate.io
-    "GateWallet1111111111111111111111111111111111111111111111111111111111111111111",
-    # MEXC
-    "MEXCWallet1111111111111111111111111111111111111111111111111111111111111111111",
-    # Crypto.com
-    "CryptoComWallet111111111111111111111111111111111111111111111111111111111111111111",
 }
 
 LP_VAULTS: set[str] = {
