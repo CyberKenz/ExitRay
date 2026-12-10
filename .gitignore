@@ -1,0 +1,43 @@
+# Secrets & env
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Node / Next.js
+node_modules/
+.next/
+dist/
+coverage/
+
+# Tooling lokal
+.slim/deepwork/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+.next-build/
+
+# API secrets
+apps/api/.env
+apps/api/.env.*
+
+# Test artifacts
+artifacts/
+
+# Hypothesis cache + audit screenshots (logos stay tracked)
+.hypothesis/
+*.png
+!exitray_logo.png
+!apps/web/public/exitray_logo.png

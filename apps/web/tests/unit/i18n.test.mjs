@@ -1,0 +1,89 @@
+// Unit tests for i18n module (pure functions, no DOM).
+// Run with: node --test tests/unit/*.test.mjs
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+
+// Import via relative path (no alias resolution in node --test)
+import { pageCopy, renderErrorMessage } from "../../lib/i18n.ts";
+import { isReport, isShareEnvelope } from "../../lib/guards.ts";
+
+describe("pageCopy", () => {
+  test("has both languages", () => {
+    assert.ok(pageCopy.en);
+    assert.ok(pageCopy.id);
+  });
+
+  test("hero eyebrow has no em dash", () => {
+    assert.ok(!pageCopy.en.hero.eyebrow.includes("—"));
+    assert.ok(!pageCopy.id.hero.eyebrow.includes("—"));
+  });
+
+  test("error.evmNotSupported is defined", () => {
+    assert.ok(pageCopy.en.error.evmNotSupported);
+    assert.ok(pageCopy.id.error.evmNotSupported);
+  });
+
+  test("share.unexpected is defined", () => {
+    assert.ok(pageCopy.en.share.unexpected);
+    assert.ok(pageCopy.id.share.unexpected);
+  });
+});
+
+describe("renderErrorMessage", () => {
+  test("maps EVM_NOT_SUPPORTED to localized text", () => {
+    const err = { code: "EVM_NOT_SUPPORTED", fallback: "evmNotSupported" };
+    assert.equal(renderErrorMessage(pageCopy.en, err), pageCopy.en.error.evmNotSupported);
+    assert.equal(renderErrorMessage(pageCopy.id, err), pageCopy.id.error.evmNotSupported);
+  });
+
+  test("maps SHARE_NOT_FOUND to share.unexpected", () => {
+    const err = { code: "SHARE_NOT_FOUND", fallback: "unexpected" };
+    assert.equal(renderErrorMessage(pageCopy.en, err), pageCopy.en.share.unexpected);
+  });
+
+  test("uses server detail when present", () => {
+    const err = { code: "UNKNOWN_CODE", detail: "Server says something", fallback: "unexpected" };
+    assert.equal(renderErrorMessage(pageCopy.en, err), "Server says something");
+  });
+
+  test("fallback to network for network error", () => {
+    const err = { fallback: "network" };
+    assert.equal(renderErrorMessage(pageCopy.en, err), pageCopy.en.error.network);
+  });
+});
+
+describe("guards", () => {
+  test("isReport rejects null", () => {
+    assert.equal(isReport(null), false);
+  });
+
+  test("isReport rejects array", () => {
+    assert.equal(isReport([]), false);
+  });
+
+  test("isReport accepts valid report", () => {
+    const valid = {
+      modules: { pool: "ok", security: "ok" },
+      pool: { address: "test", dex: "Raydium", reserve_usd: "100", price_usd: "0.01" },
+      security: { mint_authority_present: true, freeze_authority_present: false, lp_status: "locked", lp_pct_locked: "50" },
+    };
+    assert.equal(isReport(valid), true);
+  });
+
+  test("isShareEnvelope rejects missing result", () => {
+    assert.equal(isShareEnvelope({ scan_id: "x", mint: "y" }), false);
+  });
+
+  test("isShareEnvelope accepts valid envelope", () => {
+    const valid = {
+      scan_id: "s1",
+      mint: "So11111111111111111111111111111111111111112",
+      result: {
+        modules: { pool: "ok" },
+        pool: { address: "test", dex: "Raydium", reserve_usd: "100", price_usd: "0.01" },
+        security: { mint_authority_present: true, freeze_authority_present: false, lp_status: "locked", lp_pct_locked: "50" },
+      },
+    };
+    assert.equal(isShareEnvelope(valid), true);
+  });
+});

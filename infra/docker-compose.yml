@@ -1,0 +1,50 @@
+# ExitRay — dev compose (Minggu 1: postgres + redis).
+# Service api/worker aktif setelah apps/api/Dockerfile ada (Minggu 2).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: exitray
+      POSTGRES_PASSWORD: exitray
+      POSTGRES_DB: exitray
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exitray -d exitray"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ../apps/api
+    env_file: ../.env
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports: ["8001:8000"]  # host 8000 dipakai Portainer; container tetap 8000
+  #
+  # worker:
+  #   build: ../apps/api
+  #   command: arq exitray.worker.settings.WorkerSettings
+  #   env_file: ../.env
+  #   depends_on:
+  #     postgres: { condition: service_healthy }
+  #     redis: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:

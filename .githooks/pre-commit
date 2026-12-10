@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Secret scan for staged files (F-03). No new dependencies: grep-based.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+staged=$(git diff --cached --name-only --diff-filter=ACM)
+[ -z "$staged" ] && exit 0
+
+fail=0
+for f in $staged; do
+  case "$f" in
+    .env.example) continue ;;
+    .env|.env.*|*/.env|*/.env.*)
+      echo "pre-commit: refusing to commit env file: $f" >&2
+      fail=1
+      ;;
+  esac
+  # Heuristic secret patterns in staged content (values never printed).
+  if git show ":$f" 2>/dev/null | grep -qE '(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[baprs]-[A-Za-z0-9-]{10,})'; then
+    echo "pre-commit: possible secret pattern in staged file: $f" >&2
+    fail=1
+  fi
+  if git show ":$f" 2>/dev/null | grep -qE '^[A-Z_]*(API_KEY|SECRET|PASSWORD|TOKEN)=[^[:space:]][^[:space:]]{7,}'; then
+    case "$f" in
+      *.md) ;; # docs may show placeholder assignments; still warn below
+      *) echo "pre-commit: possible assigned secret in staged file: $f" >&2; fail=1 ;;
+    esac
+  fi
+done
+exit $fail

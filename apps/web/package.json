@@ -1,0 +1,29 @@
+{
+  "name": "exitray-web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000",
+    "typecheck": "tsc --noEmit",
+    "a11y": "node scripts/a11y-audit.mjs",
+    "test": "npx tsx tests/unit/*.test.mjs"
+  },
+  "dependencies": {
+    "next": "^15.3.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "playwright": "^1.65.2",
+    "typescript": "^5.8.0"
+  },
+  "overrides": {
+    "postcss": "^8.5.34"
+  }
+}

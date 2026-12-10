@@ -1,0 +1,161 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { ReportCards, ReportSkeleton } from "@/components/ReportCards";
+import type { Lang } from "@/lib/lang";
+import { pageCopy, renderErrorMessage, type ScanError } from "@/lib/i18n";
+import { MetricsTicker } from "@/components/MetricsTicker";
+import { NavPill } from "@/components/NavPill";
+import type { Report } from "@/components/report-types";
+import { isShareEnvelope } from "@/lib/guards";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
+const LANG_STORAGE_KEY = "exitray.lang";
+
+type StatusState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "error"; error: ScanError }
+  | { kind: "ready" };
+
+function readStoredLang(): Lang | null {
+  try {
+    const raw = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return raw === "en" || raw === "id" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export default function SharePage() {
+  const [lang, setLang] = useState<Lang>("en");
+  const [phase, setPhase] = useState<StatusState>({ kind: "idle" });
+  const [report, setReport] = useState<Report | null>(null);
+  const [error, setError] = useState<ScanError | null>(null);
+
+  const copy = pageCopy[lang];
+
+  useEffect(() => {
+    const stored = readStoredLang();
+    if (stored) setLang(stored);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    // Share page has distinct title; don't override with generic one.
+    document.title = copy.share.title;
+  }, [lang, copy.share.title]);
+
+  function handleLangChange(next: Lang) {
+    setLang(next);
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, next);
+      document.cookie = `exitray.lang=${next}; path=/; max-age=31536000; samesite=lax`;
+    } catch {
+      // Storage may be unavailable (private mode).
+    }
+  }
+
+  // Extract mint from URL path; trim and decodeURIComponent for safety.
+  const rawMint = typeof window !== "undefined" ? decodeURIComponent(window.location.pathname.split("/").pop() ?? "") : "";
+  const mint = rawMint.trim();
+
+  useEffect(() => {
+    if (!mint) {
+      setPhase({ kind: "error", error: { fallback: "invalidMint" } });
+      return;
+    }
+
+    setPhase({ kind: "loading" });
+    setError(null);
+
+    fetch(`${API_BASE}/v1/share/mint/${encodeURIComponent(mint)}`)
+      .then(async (resp) => {
+        const body = (await resp.json().catch(() => null)) as unknown;
+        if (!resp.ok) {
+          const problem = (body ?? {}) as Record<string, unknown>;
+          const code = typeof problem.code === "string" ? problem.code : undefined;
+          const detail = typeof problem.detail === "string" ? problem.detail : undefined;
+          const err: ScanError = {
+            code,
+            detail,
+            fallback: code === "EVM_NOT_SUPPORTED" ? "evmNotSupported" : "requestFailed",
+            httpStatus: resp.status,
+          };
+          setError(err);
+          setPhase({ kind: "error", error: err });
+          return;
+        }
+        if (!isShareEnvelope(body)) {
+          const err: ScanError = { fallback: "unexpected" };
+          setError(err);
+          setPhase({ kind: "error", error: err });
+          return;
+        }
+        setReport(body.result);
+        setPhase({ kind: "ready" });
+      })
+      .catch(() => {
+        const err: ScanError = { fallback: "network" };
+        setError(err);
+        setPhase({ kind: "error", error: err });
+      });
+  }, [mint, lang]);
+
+  return (
+    <div className="page page-share">
+      {/* Ambient orbs: decorative, behind all content. */}
+      <div className="orbs" aria-hidden="true">
+        <span className="orb orb-violet" />
+        <span className="orb orb-cyan" />
+      </div>
+
+      <NavPill lang={lang} onLangChange={handleLangChange} />
+
+      {/* Server wrapper generates metadata; this is the client shell. */}
+      <header className="hero shell hero-share" id="share">
+        <p className="eyebrow reveal">{copy.share.title}</p>
+        <h1 className="hero-title reveal">{mint ? mint.slice(0, 8) + "…" + mint.slice(-8) : copy.share.invalidMint}</h1>
+        <p className="hero-sub reveal">{copy.share.scanAnother}</p>
+      </header>
+
+      <main className="shell main">
+        {phase.kind === "loading" ? (
+          <ReportSkeleton lang={lang} />
+        ) : phase.kind === "error" && error ? (
+          <div className="alert" role="alert">
+            <div className="alert-head">
+              <h2 className="alert-title">{copy.share.errorTitle}</h2>
+              {error.code ? <span className="code-chip">{error.code}</span> : null}
+            </div>
+            <p className="alert-detail">{renderErrorMessage(copy, error)}</p>
+            <a href="/" className="btn">{copy.share.backHome}</a>
+          </div>
+        ) : phase.kind === "ready" && report ? (
+          <>
+            <MetricsTicker report={report} phase={"ready"} mint={mint} lang={lang} />
+            <ReportCards report={report} lang={lang} />
+          </>
+        ) : null}
+      </main>
+
+      <footer className="footer" id="disclaimer">
+        <div className="shell footer-inner">
+          <div className="footer-brand-block">
+            <p className="footer-sources">
+              <span className="footer-sources-label">{copy.footer.sourcesLabel}:</span>{" "}
+              Market data by GeckoTerminal · Security by RugCheck (Solana) / GoPlus (EVM)
+            </p>
+          </div>
+          <span className="footer-rule" aria-hidden="true" />
+          <div className="footer-note">
+            <p className="footer-label">{copy.footer.disclaimerLabel}</p>
+            <p className="disclaimer">
+              <strong>{copy.footer.disclaimerLead}</strong> {copy.footer.disclaimerBody}
+            </p>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

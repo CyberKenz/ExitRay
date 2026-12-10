@@ -1,0 +1,90 @@
+# ExitRay - production compose (build from repo root):
+#   docker compose -f infra/docker-compose.prod.yml --env-file .env up -d --build
+#
+# Requires .env at the repo root with provider keys (never committed).
+# Images:
+#   docker build -f apps/api/Dockerfile -t exitray-api:prod .
+#   docker build -t exitray-web:prod apps/web \
+#     --build-arg NEXT_PUBLIC_API_BASE=https://api.example.com
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: exitray
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: exitray
+    volumes:
+      - pgdata_prod:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U exitray -d exitray"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redisdata_prod:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    image: exitray-api:prod
+    env_file: ../.env.local
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://exitray:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/exitray
+      REDIS_URL: redis://redis:6379/0
+      EXITRAY_ALLOWED_ORIGINS: ${EXITRAY_ALLOWED_ORIGINS:?set EXITRAY_ALLOWED_ORIGINS}
+      EXITRAY_PUBLIC_WEB_URL: ${EXITRAY_PUBLIC_WEB_URL:?set EXITRAY_PUBLIC_WEB_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "8001:8000"
+    restart: unless-stopped
+
+  drift-worker:
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    image: exitray-api:prod
+    command: ["python", "-m", "exitray.worker.drift_scheduler"]
+    env_file: ../.env.local
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+asyncpg://exitray:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/exitray
+      REDIS_URL: redis://redis:6379/0
+      WATCH_MINTS: ${WATCH_MINTS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../apps/web
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:?set NEXT_PUBLIC_API_BASE}
+    image: exitray-web:prod
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+volumes:
+  pgdata_prod:
+  redisdata_prod:

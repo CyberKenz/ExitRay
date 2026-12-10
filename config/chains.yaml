@@ -1,0 +1,125 @@
+# ExitRay — Chain Registry (satu sumber kebenaran multi-chain).
+# DRAFT ADR-0007 (2026-12-09): belum dibaca kode. Status diverifikasi dari
+# dokumentasi/API resmi pada tanggal tersebut; ubah status hanya dengan bukti.
+# Lihat docs/chains.md untuk panduan menambah chain.
+version: "chains-2026.12.1"
+
+chains:
+  solana:
+    name: Solana
+    type: SVM
+    chain_id: null            # bukan EVM; GoPlus memakai API Solana terpisah (beta)
+    geckoterminal_network: solana
+    goplus_chain_id: null     # token_security EVM tidak mencakup Solana; security via RugCheck
+    explorer: https://solscan.io
+    support:
+      pool: live              # sudah jalan (GeckoTerminal)
+      security: live          # RugCheck
+      holders: live           # Helius (deep scan)
+      status: live
+
+  ethereum:
+    name: Ethereum
+    type: EVM
+    chain_id: 1
+    geckoterminal_network: eth
+    goplus_chain_id: "1"
+    explorer: https://etherscan.io
+    support:
+      pool: planned           # Fase 1 gelombang 1b
+      security: planned       # GoPlus terverifikasi ada
+      holders: deferred       # Fase 2, sumber perlu verifikasi
+      status: planned
+
+  bsc:
+    name: BNB Chain
+    type: EVM
+    chain_id: 56
+    geckoterminal_network: bsc
+    goplus_chain_id: "56"
+    explorer: https://bscscan.com
+    support:
+      pool: live           # Fase 1 gelombang 1a
+      security: live       # GoPlus terverifikasi ada
+      holders: deferred
+      status: live
+
+  base:
+    name: Base
+    type: EVM
+    chain_id: 8453
+    geckoterminal_network: base
+    goplus_chain_id: "8453"
+    explorer: https://basescan.org
+    support:
+      pool: live           # Fase 1 gelombang 1a
+      security: live       # GoPlus terverifikasi ada
+      holders: deferred
+      status: live
+
+  robinhood:
+    name: Robinhood Chain
+    type: EVM
+    chain_id: 4663            # mainnet; testnet 46630 (docs.robinhood.com)
+    geckoterminal_network: robinhood
+    goplus_chain_id: "4663"
+    explorer: https://robinhoodchain.blockscout.com
+    support:
+      pool: planned           # Fase 1 gelombang 1b; mainnet baru (2026), data tipis
+      security: planned       # GoPlus terverifikasi ada
+      holders: deferred
+      status: planned
+
+  arc:
+    name: Arc (Circle)
+    type: EVM
+    chain_id: 5042            # mainnet; testnet 5042002 (docs.arc.io)
+    geckoterminal_network: arc
+    goplus_chain_id: "5042"
+    explorer: https://explorer.arc.io
+    support:
+      pool: planned           # Fase 1 gelombang 1b; mainnet baru (2026), data tipis
+      security: planned       # GoPlus terverifikasi ada
+      holders: deferred
+      status: planned
+
+  hyperevm:
+    name: HyperEVM
+    type: EVM
+    chain_id: 999             # Hyperliquid docs (mainnet); testnet 998
+    geckoterminal_network: hyperevm
+    goplus_chain_id: null     # belum terverifikasi: tidak ada di GoPlus token_security list
+    explorer: https://hyperevmscan.io
+    support:
+      pool: planned           # Fase 1 gelombang 1c (pool-only)
+      security: blocked       # menunggu sumber terverifikasi; modul = unknown
+      holders: deferred
+      status: planned
+
+  ink:
+    name: Ink (Kraken)
+    type: EVM
+    chain_id: 57073           # docs.inkonchain.com
+    geckoterminal_network: ink
+    goplus_chain_id: null     # belum terverifikasi: tidak ada di GoPlus token_security list
+    explorer: https://explorer.inkonchain.com
+    support:
+      pool: planned           # Fase 1 gelombang 1c (pool-only)
+      security: blocked       # menunggu sumber terverifikasi; modul = unknown
+      holders: deferred
+      status: planned
+
+  elysium:
+    name: Elysium (Kinetiq)
+    type: EVM
+    chain_id: 99901           # terverifikasi via eth_chainId RPC publik Kinetiq (0x1863d);
+                              # L2 Kinetiq di atas HyperEVM, mainnet publik live, token di Axiom Trade.
+                              # Elysium Foundation & Avalanche subnet 5782 = di luar scope (ADR-0007)
+    geckoterminal_network: elysium
+    goplus_chain_id: null     # belum terverifikasi: tidak ada di GoPlus token_security list
+    explorer: https://elysium.kinetiq.xyz
+    support:
+      pool: planned           # Fase 1 gelombang 1d; bila GT kosong → backlog, jangan mengarang
+      security: blocked       # menunggu sumber gratis terverifikasi (GoPlus/Honeypot.is/RPC)
+      holders: deferred
+      status: planned

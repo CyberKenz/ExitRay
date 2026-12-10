@@ -1,0 +1,85 @@
+# ExitRay — Ambang & bobot risiko (satu-satunya sumber).
+# Perubahan wajib menaikkan version. Lihat docs/risk-engine.md.
+version: "risk-2026.12.3"
+
+weights:
+  liquidity_fragility: 0.30
+  concentration: 0.25
+  launch_cohort: 0.20
+  security: 0.15
+  drift: 0.10
+
+bands:
+  low_max: 24
+  moderate_max: 49
+  elevated_max: 74
+
+# Skor komponen = interpolasi linear antar titik [nilai, skor]; di luar ujung = nilai ujung.
+thresholds:
+  top10_pct:
+    points: [[5, 0], [15, 50], [30, 80], [50, 100]]
+  gini_sample:
+    points: [[0.30, 0], [0.50, 40], [0.70, 75], [0.90, 100]]
+  ecr5:
+    points: [[0.10, 0], [0.30, 35], [0.60, 65], [1.00, 90], [2.00, 100]]
+  top3_impact_pct:  # nilai negatif
+    points: [[-5, 0], [-20, 40], [-50, 75], [-80, 100]]
+  cluster_score:
+    points: [[0, 0], [40, 35], [70, 70], [100, 100]]
+  security:
+    mint_authority_present: 40
+    freeze_authority_present: 30
+    lp_unlocked: 30
+    lp_unknown: null  # null = komponen unknown, bukan skor 0
+  # EVM security (ADR-0007): honeypot = skor penuh; pajak diinterpolasi;
+  # field None tidak menambah skor (penalty terpisah di confidence_penalties).
+  security_evm:
+    honeypot: 100
+    mintable: 25
+    hidden_owner: 15
+    can_take_back_ownership: 15
+    owner_change_balance: 15
+    transfer_pausable: 10
+    blacklist: 10
+    proxy: 10
+    lp_unlocked: 30
+    tax_points: [[0, 0], [0.05, 30], [0.15, 60], [0.30, 100]]  # [tax fraction, score]
+
+drift:
+  silent_distribution:
+    price_min_pct: -2.0
+    cohort_max_pct: -10.0
+    top10_max_pp: -2.0
+    high_cohort_pct: -20.0
+  liquidity_erosion:
+    h6_max_pct: -10.0
+    h24_max_pct: -15.0
+    high_pct: -30.0
+
+cohort:
+  pairwise_edge_min: 60
+  min_cluster_wallets: 3
+  min_cluster_supply_pct: 1.0
+  time_window_s: 300
+  slot_window: 5
+  cex_funder_strength: 0.25
+  unknown_funder_strength: 0.75
+
+confidence_penalties:
+  holders_unknown: 0.25
+  lp_unknown: 0.15
+  authority_unknown: 0.10
+  cohort_unknown: 0.10
+  drift_unknown: 0.05
+  clmm_model: 0.10
+  stale_reserve: 0.10
+  funding_coverage_low: 0.10
+  price_divergence: 0.05
+  evm_security_unknown: 0.35
+
+quota:
+  deep_global_per_day: 15
+  deep_per_device_per_hour: 3
+  deep_per_device_per_day: 10
+  watchlist_max_per_device: 3
+  background_stop_at_pct: 80
