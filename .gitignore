@@ -19,6 +19,8 @@ node_modules/
 *.tsbuildinfo
 .open-next/
 .wrangler/
+python_modules/
+.venv-workers/
 dist/
 coverage/
 

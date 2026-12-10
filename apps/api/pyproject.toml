@@ -28,8 +28,6 @@ dev = [
     "mypy>=1.11",
     "bandit>=1.7",
     "pip-audit>=2.7",
-    "workers-py",
-    "workers-runtime-sdk",
 ]
 
 [tool.hatch.build.targets.wheel]

@@ -56,46 +56,36 @@ Deploy produksi mengikuti [docs/deployment.md](docs/deployment.md).
 
 ## Deployment (free tier, launch-hardening 2026-12-10)
 
-Stack: Neon Postgres (`sslmode=require`, via Hyperdrive) + Cloudflare
-Workers Python untuk backend (`apps/api/wrangler.jsonc`, entrypoint
-`src/worker.py`, FastAPI via ASGI connector) + Cloudflare Workers
-OpenNext untuk frontend (`apps/web/wrangler.jsonc`, `npm run deploy:cf`).
-CI: `.github/workflows/ci.yml` (gate). Deploy manual via wrangler/pywrangler
-setelah login Cloudflare.
+Stack: Neon Postgres (`sslmode=require`) + SnapDeploy free container
+backend (Docker root `Dockerfile`, health `/v1/health`, tanpa kartu
+kredit) + frontend Vercel Hobby (root `apps/web`). CI:
+`.github/workflows/ci.yml` (gate); SnapDeploy dan Vercel auto-deploy
+dari GitHub setelah push ke `main`.
 
-Langkah manual (akun dan secret hanya di dashboard/terminal lokal, tidak pernah di repo/chat):
+Langkah manual (akun dan secret hanya di dashboard platform, tidak pernah di repo/chat):
 1. Buat repo GitHub dari repo ini, push branch `main`.
 2. Neon: buat project + database, ambil connection string. Jalankan bootstrap
    idempoten: `SCHEMA_SQL` di `worker/snapshot_writer.py` lalu
    `worker/migrations/002_*.sql`, `003_*.sql`, `004_*.sql` (urutan nomor).
-3. Cloudflare: buat akun gratis, lalu `npx wrangler login` dari `apps/web`.
-4. Hyperdrive: `npx wrangler hyperdrive create exitray-neon --connection-string "<DATABASE_URL_UNPOOLED dari .env>"`,
-   salin ID-nya ke `apps/api/wrangler.jsonc` (ganti placeholder).
-5. Backend secrets: `cd apps/api && uv run pywrangler secret put HELIUS_API_KEY`
-   dan `DEVICE_SECRET` (isi interaktif di terminal). Vars `APP_ENV`,
-   `CONFIG_PATH`, `CHAINS_PATH` sudah di `wrangler.jsonc`; `CORS_ORIGINS`
-   dan `EXITRAY_PUBLIC_WEB_URL` diset sebagai secret/vars setelah URL final ada.
-6. Deploy backend: `cd apps/api && uv run pywrangler deploy`, verifikasi
-   `GET /v1/health` di URL workers.dev.
-7. Frontend: set `NEXT_PUBLIC_API_BASE` ke URL backend, lalu
-   `cd apps/web && npm run deploy:cf`. Build produksi gagal bila
-   `NEXT_PUBLIC_API_BASE` kosong.
-8. Perbarui `CORS_ORIGINS` backend dengan URL frontend final, redeploy backend.
+3. SnapDeploy: buat container dari repo GitHub (root `Dockerfile` terbaca
+   otomatis), isi env `DATABASE_URL`, `HELIUS_API_KEY`, `DEVICE_SECRET`,
+   `APP_ENV=production`, `CORS_ORIGINS`, `EXITRAY_PUBLIC_WEB_URL`.
+4. Frontend: import repo ke Vercel, root directory `apps/web`, set
+   `NEXT_PUBLIC_API_BASE` ke URL backend HTTPS. Build produksi gagal bila
+   variabel ini kosong.
+5. Perbarui `CORS_ORIGINS` backend dengan URL frontend final, redeploy backend.
 
 Batasan yang diterima untuk MVP:
-- Workers free: CPU 10 ms/request; scan berat menunggu provider (I/O)
-  tidak dihitung CPU, tetapi pantau error CPU limit di log Workers.
-- State in-memory (quota, rate limit, scan state, cache) per-isolate dan
-  hilang kapan saja. Share links tetap hidup karena `result` tersimpan di DB.
-  Polling status scan async dapat tidak konsisten antar-isolate.
+- SnapDeploy free: 100 jam/bulan, tidur setelah 15 menit idle (bangun
+  ±60 detik saat dikunjungi), RAM 512 MB.
+- State in-memory (quota, rate limit, scan state, cache) hilang saat
+  restart/redeploy. Share links tetap hidup karena `result` tersimpan di DB.
 - Worker snapshot/drift tidak berjalan terjadwal. Konsekuensinya komponen
   drift berstatus unavailable sampai scheduler ditambahkan; API tetap
   berfungsi penuh untuk scan.
-- Streaming SSE dan bundling file config di Python Workers belum
-  terverifikasi sampai deploy pertama; verifikasi di langkah 6.
 - Budget provider gratis (Helius, GeckoTerminal) dijaga quota counter,
   cache TTL, dan circuit breaker yang sudah ada di kode.
-- Rollback: `wrangler rollback` / redeploy commit sebelumnya.
+- Rollback: redeploy commit sebelumnya dari dashboard SnapDeploy/Vercel.
 
 ## Keputusan Kunci (Q1–Q14)
 

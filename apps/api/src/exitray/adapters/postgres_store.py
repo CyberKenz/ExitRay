@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from typing import Any
 
 import asyncpg
@@ -28,7 +29,9 @@ class WatchlistLimitReached(RuntimeError):
 
 class PostgresStore:
     def __init__(self, database_url: str, *, pool_min: int = 1, pool_max: int = 5) -> None:
-        self._dsn = to_asyncpg_dsn(database_url)
+        # Stored raw; resolved lazily at pool creation so Workers can
+        # inject the Hyperdrive-derived DSN via os.environ per isolate.
+        self._database_url = database_url
         self._pool_min = pool_min
         self._pool_max = pool_max
         self._pool: asyncpg.Pool | None = None
@@ -39,8 +42,11 @@ class PostgresStore:
             async with self._lock:
                 if self._pool is None:
                     try:
+                        dsn = to_asyncpg_dsn(
+                            os.environ.get("DATABASE_URL") or self._database_url
+                        )
                         self._pool = await asyncpg.create_pool(
-                            self._dsn,
+                            dsn,
                             min_size=self._pool_min,
                             max_size=self._pool_max,
                             timeout=5.0,
