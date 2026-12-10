@@ -351,6 +351,13 @@ def _circuit_states() -> dict[str, str]:
     return states
 
 
+@app.get("/health")
+@app.get("/healthz")
+def health_alias() -> dict[str, object]:
+    """Generic prober aliases (SnapDeploy probes /health, /healthz)."""
+    return health()
+
+
 @app.get("/v1/health")
 def health() -> dict[str, object]:
     return {
