@@ -56,38 +56,37 @@ Deploy produksi mengikuti [docs/deployment.md](docs/deployment.md).
 
 ## Deployment (free tier, launch-hardening 2026-12-10)
 
-Stack: Neon Postgres (free, `sslmode=require`) + SnapDeploy free container
-(Docker, health `/v1/health`, tanpa kartu kredit; `render.yaml` disimpan
-sebagai alternatif) + frontend Vercel Hobby (root `apps/web`) atau
-Cloudflare/Netlify bila dipakai komersial.
-CI: `.github/workflows/ci.yml` (gate) lalu `.github/workflows/deploy.yml`;
-backend SnapDeploy auto-deploy dari GitHub, frontend lewat integrasi Git Vercel.
+Stack: Neon Postgres (`sslmode=require`) + Railway web service
+(`railway.toml`, Docker `apps/api/Dockerfile`, health `/v1/health`) +
+frontend Vercel Hobby (root `apps/web`) atau Cloudflare/Netlify bila
+dipakai komersial. CI: `.github/workflows/ci.yml` (gate); backend dan
+frontend auto-deploy dari GitHub setelah gate hijau.
 
 Langkah manual (akun dan secret hanya di dashboard platform, tidak pernah di repo/chat):
 1. Buat repo GitHub dari repo ini, push branch `main`.
 2. Neon: buat project + database, ambil connection string. Jalankan bootstrap
    idempoten: `SCHEMA_SQL` di `worker/snapshot_writer.py` lalu
    `worker/migrations/002_*.sql`, `003_*.sql`, `004_*.sql` (urutan nomor).
-3. SnapDeploy: buat container dari repo GitHub (Dockerfile
-   `apps/api/Dockerfile`, build context root), isi env `DATABASE_URL`,
-   `HELIUS_API_KEY`, `DEVICE_SECRET`, `CORS_ORIGINS`, `EXITRAY_PUBLIC_WEB_URL`.
-   Alternatif Render: service dari `render.yaml` + deploy hook sebagai
-   GitHub secret `RENDER_DEPLOY_HOOK`.
+3. Railway: buat service dari repo GitHub (config `railway.toml` terbaca
+   otomatis, root directory biarkan default root repo), isi env
+   `DATABASE_URL`, `HELIUS_API_KEY`, `DEVICE_SECRET`, `CORS_ORIGINS`,
+   `EXITRAY_PUBLIC_WEB_URL`, lalu generate domain publik service.
 4. Frontend: import repo, root directory `apps/web`, set
    `NEXT_PUBLIC_API_BASE` ke URL backend HTTPS. Build produksi gagal bila
    variabel ini kosong.
 5. Perbarui `CORS_ORIGINS` backend dengan URL frontend final, redeploy backend.
 
-Batasan free tier yang diterima untuk MVP:
-- Render free tidur setelah idle; bangun memakan waktu cold start.
+Batasan yang diterima untuk MVP:
+- Railway trial memakai kredit gratis terbatas; setelah habis perlu plan
+  berbayar (kartu). Pantau usage di dashboard Railway.
 - State in-memory (quota, rate limit, scan state, cache) hilang saat
   restart/redeploy. Share links tetap hidup karena `result` tersimpan di DB.
-- Worker snapshot/drift tidak berjalan di Render free (tidak ada background
-  worker). Konsekuensinya komponen drift berstatus unavailable sampai
-  scheduler terjadwal ditambahkan; API tetap berfungsi penuh untuk scan.
+- Worker snapshot/drift tidak berjalan sebagai service terpisah.
+  Konsekuensinya komponen drift berstatus unavailable sampai scheduler
+  terjadwal ditambahkan; API tetap berfungsi penuh untuk scan.
 - Budget provider gratis (Helius, GeckoTerminal) dijaga quota counter,
   cache TTL, dan circuit breaker yang sudah ada di kode.
-- Rollback: redeploy commit sebelumnya dari dashboard Render/Vercel.
+- Rollback: redeploy commit sebelumnya dari dashboard Railway/Vercel.
 
 ## Keputusan Kunci (Q1–Q14)
 
