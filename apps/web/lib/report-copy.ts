@@ -60,6 +60,7 @@ export type ReportCopy = {
     bandUnknown: string;
     bandPartial: string;
     partialRange: string;
+    partialNote: (pct: number, missing: string) => string;
     confHigh: string;
     confMedium: string;
     confLow: string;
@@ -180,6 +181,8 @@ export const reportCopy: Record<Lang, ReportCopy> = {
       bandUnknown: "Unknown",
       bandPartial: "Partial",
       partialRange: "range (unknown components assumed 0–100)",
+      partialNote: (pct, missing) =>
+        `Partial assessment: only ${pct}% of the weight is scored. Missing: ${missing}. The range assumes missing components score anywhere from 0 to 100; a deep scan narrows it.`,
       confHigh: "High",
       confMedium: "Medium",
       confLow: "Low",
@@ -365,6 +368,8 @@ export const reportCopy: Record<Lang, ReportCopy> = {
       bandUnknown: "Tidak diketahui",
       bandPartial: "Parsial",
       partialRange: "rentang (komponen tak diketahui diasumsikan 0–100)",
+      partialNote: (pct, missing) =>
+        `Penilaian parsial: hanya ${pct}% bobot yang terisi. Belum terisi: ${missing}. Rentang ini mengasumsikan komponen yang hilang bernilai 0 sampai 100; deep scan akan menyempitkannya.`,
       confHigh: "Tinggi",
       confMedium: "Sedang",
       confLow: "Rendah",

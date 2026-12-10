@@ -329,6 +329,19 @@ function RiskCard({ report, lang, copy }: { report: Report; lang: Lang; copy: Re
   const components = risk?.components ?? [];
   const penalties = risk?.penalties ?? [];
 
+  const scoredWeight = components.reduce((sum, c) => {
+    const w = Number(c.weight);
+    return sum + (c.score !== null && Number.isFinite(Number(c.score)) && Number.isFinite(w) ? w : 0);
+  }, 0);
+  const totalWeight = components.reduce((sum, c) => {
+    const w = Number(c.weight);
+    return sum + (Number.isFinite(w) ? w : 0);
+  }, 0);
+  const scoredPct = totalWeight > 0 ? Math.round((scoredWeight / totalWeight) * 100) : 0;
+  const missingLabels = components
+    .filter((c) => c.score === null || !Number.isFinite(Number(c.score)))
+    .map((c) => copy.risk.componentLabels[c.name] ?? c.name);
+
   return (
     <section className={`card card-risk ${bandClass}`} aria-labelledby="card-risk-title" id="card-risk" tabIndex={-1}>
       <header className="card-head">
@@ -352,6 +365,11 @@ function RiskCard({ report, lang, copy }: { report: Report; lang: Lang; copy: Re
             {copy.risk.indexLabel}
             {risk?.partial ? ` · ${copy.risk.partialRange}` : ""}
           </p>
+          {risk?.partial && missingLabels.length > 0 ? (
+            <p className="risk-partial-note">
+              {copy.risk.partialNote(scoredPct, missingLabels.join(", "))}
+            </p>
+          ) : null}
         </div>
 
         <dl className="risk-meta">

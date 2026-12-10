@@ -1635,6 +1635,14 @@ a {
   color: var(--text-faint);
 }
 
+.risk-partial-note {
+  margin-top: var(--sp-2);
+  max-width: 52ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-dim);
+}
+
 .risk-meta .row {
   padding-block: 6px;
 }

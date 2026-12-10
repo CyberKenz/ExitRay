@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 // Import via relative path (no alias resolution in node --test)
 import { pageCopy, renderErrorMessage } from "../../lib/i18n.ts";
 import { isReport, isShareEnvelope } from "../../lib/guards.ts";
+import { reportCopy } from "../../lib/report-copy.ts";
 
 describe("pageCopy", () => {
   test("has both languages", () => {
@@ -26,6 +27,14 @@ describe("pageCopy", () => {
   test("share.unexpected is defined", () => {
     assert.ok(pageCopy.en.share.unexpected);
     assert.ok(pageCopy.id.share.unexpected);
+  });
+
+  test("reportCopy partialNote includes pct and missing, no em dash", () => {
+    const en = reportCopy.en.risk.partialNote(15, "Drift");
+    const id = reportCopy.id.risk.partialNote(15, "Drift");
+    assert.ok(en.includes("15%") && en.includes("Drift"));
+    assert.ok(id.includes("15%") && id.includes("Drift"));
+    assert.ok(!en.includes("—") && !id.includes("—"));
   });
 });
 
