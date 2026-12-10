@@ -69,49 +69,63 @@ export default function SharePage() {
     setPhase({ kind: "loading" });
     setError(null);
 
-    const controller = new AbortController();
-    // 120s: free-tier backend may sleep; wake can exceed 45s.
-    const timeout = setTimeout(() => controller.abort(), 120000);
+    let cleanup: (() => void) | undefined;
+    const load = (attempt: number) => {
+      const controller = new AbortController();
+      // 120s: free-tier backend may sleep; wake can exceed 45s.
+      const timeout = setTimeout(() => controller.abort(), 120000);
 
-    fetch(`${API_BASE}/v1/share/mint/${encodeURIComponent(mint)}`, {
-      signal: controller.signal,
-    })
-      .then(async (resp) => {
-        const body = (await resp.json().catch(() => null)) as unknown;
-        if (!resp.ok) {
-          const problem = (body ?? {}) as Record<string, unknown>;
-          const code = typeof problem.code === "string" ? problem.code : undefined;
-          const detail = typeof problem.detail === "string" ? problem.detail : undefined;
-          const err: ScanError = {
-            code,
-            detail,
-            fallback: code === "EVM_NOT_SUPPORTED" ? "evmNotSupported" : "requestFailed",
-            httpStatus: resp.status,
-          };
+      fetch(`${API_BASE}/v1/share/mint/${encodeURIComponent(mint)}`, {
+        signal: controller.signal,
+      })
+        .then(async (resp) => {
+          const body = (await resp.json().catch(() => null)) as unknown;
+          if (!resp.ok) {
+            const problem = (body ?? {}) as Record<string, unknown>;
+            const code = typeof problem.code === "string" ? problem.code : undefined;
+            const detail = typeof problem.detail === "string" ? problem.detail : undefined;
+            const err: ScanError = {
+              code,
+              detail,
+              fallback: code === "EVM_NOT_SUPPORTED" ? "evmNotSupported" : "requestFailed",
+              httpStatus: resp.status,
+            };
+            setError(err);
+            setPhase({ kind: "error", error: err });
+            return;
+          }
+          if (!isShareEnvelope(body)) {
+            const err: ScanError = { fallback: "unexpected" };
+            setError(err);
+            setPhase({ kind: "error", error: err });
+            return;
+          }
+          setReport(body.result);
+          setPhase({ kind: "ready" });
+        })
+        .catch(() => {
+          if (attempt === 0) {
+            // Backend may have been asleep (503 without CORS headers
+            // blocks the fetch). Retry once after a short pause.
+            setTimeout(() => {
+              cleanup = load(1);
+            }, 3000);
+            return;
+          }
+          const err: ScanError = { fallback: "network" };
           setError(err);
           setPhase({ kind: "error", error: err });
-          return;
-        }
-        if (!isShareEnvelope(body)) {
-          const err: ScanError = { fallback: "unexpected" };
-          setError(err);
-          setPhase({ kind: "error", error: err });
-          return;
-        }
-        setReport(body.result);
-        setPhase({ kind: "ready" });
-      })
-      .catch(() => {
-        const err: ScanError = { fallback: "network" };
-        setError(err);
-        setPhase({ kind: "error", error: err });
-      })
-      .finally(() => clearTimeout(timeout));
+        })
+        .finally(() => clearTimeout(timeout));
 
-    return () => {
-      clearTimeout(timeout);
-      controller.abort();
+      return () => {
+        clearTimeout(timeout);
+        controller.abort();
+      };
     };
+
+    cleanup = load(0);
+    return () => cleanup?.();
     // lang intentionally excluded: language only changes copy, not data.
   }, [mint]);
 

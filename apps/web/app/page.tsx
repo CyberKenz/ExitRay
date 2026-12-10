@@ -91,7 +91,7 @@ export default function Home() {
     }
   }
 
-  async function scan(event?: FormEvent) {
+  async function scan(event?: FormEvent, isRetry = false) {
     event?.preventDefault();
     const target = mint.trim();
     if (!target || scanInFlight.current) return;
@@ -145,6 +145,13 @@ export default function Home() {
       setPhase("ready");
       setStatus({ kind: "ready" });
     } catch {
+      if (!isRetry) {
+        // Free-tier backend may have been asleep: its wake response (503
+        // without CORS headers) blocks the fetch. Retry once after a
+        // short pause, by when the backend is awake.
+        setTimeout(() => void scan(undefined, true), 3000);
+        return;
+      }
       setError({ fallback: "network" });
       setPhase("error");
       setStatus({ kind: "network" });
