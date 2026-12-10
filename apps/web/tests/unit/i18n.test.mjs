@@ -29,6 +29,13 @@ describe("pageCopy", () => {
     assert.ok(pageCopy.id.share.unexpected);
   });
 
+  test("form.wakingHint is defined in both languages, no em dash", () => {
+    assert.ok(pageCopy.en.form.wakingHint);
+    assert.ok(pageCopy.id.form.wakingHint);
+    assert.ok(!pageCopy.en.form.wakingHint.includes("—"));
+    assert.ok(!pageCopy.id.form.wakingHint.includes("—"));
+  });
+
   test("reportCopy partialNote includes pct and missing, no em dash", () => {
     const en = reportCopy.en.risk.partialNote(15, "Drift");
     const id = reportCopy.id.risk.partialNote(15, "Drift");

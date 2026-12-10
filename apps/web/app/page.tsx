@@ -43,6 +43,7 @@ export default function Home() {
   // Synchronous guard: two submits in the same tick must yield one request.
   const scanInFlight = useRef(false);
   const restoreFocusToStatus = useRef(false);
+  const keepFocusOnRetry = useRef(false);
 
   const copy = pageCopy[lang];
 
@@ -91,7 +92,7 @@ export default function Home() {
     }
   }
 
-  async function scan(event?: FormEvent, isRetry = false) {
+  async function scan(event?: FormEvent, attempt = 0) {
     event?.preventDefault();
     const target = mint.trim();
     if (!target || scanInFlight.current) return;
@@ -99,9 +100,12 @@ export default function Home() {
 
     // Restore keyboard focus on completion only if the user was inside the
     // form when the scan started (never steal focus from elsewhere).
+    // Retries preserve the original attempt's focus intent.
     const active = document.activeElement;
     restoreFocusToStatus.current =
-      active instanceof HTMLElement && active.closest("form.scan") !== null;
+      keepFocusOnRetry.current ||
+      (active instanceof HTMLElement && active.closest("form.scan") !== null);
+    keepFocusOnRetry.current = false;
 
     setPhase("loading");
     setError(null);
@@ -145,11 +149,12 @@ export default function Home() {
       setPhase("ready");
       setStatus({ kind: "ready" });
     } catch {
-      if (!isRetry) {
+      if (attempt < 2) {
         // Free-tier backend may have been asleep: its wake response (503
-        // without CORS headers) blocks the fetch. Retry once after a
-        // short pause, by when the backend is awake.
-        setTimeout(() => void scan(undefined, true), 3000);
+        // without CORS headers) blocks the fetch. Retry with backoff
+        // (3s, then 10s) while the backend wakes.
+        keepFocusOnRetry.current = restoreFocusToStatus.current;
+        setTimeout(() => void scan(undefined, attempt + 1), attempt === 0 ? 3000 : 10000);
         return;
       }
       setError({ fallback: "network" });
@@ -239,6 +244,10 @@ export default function Home() {
         >
           {renderStatus(copy, status)}
         </p>
+
+        {phase === "loading" ? (
+          <p className="scan-waking-hint">{copy.form.wakingHint}</p>
+        ) : null}
 
         {phase === "idle" ? (
           <section className="panel" aria-labelledby="idle-title">

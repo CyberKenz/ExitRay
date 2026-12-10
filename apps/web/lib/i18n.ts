@@ -48,6 +48,7 @@ export type PageCopy = {
     emptyHint: string;
     submit: string;
     submitting: string;
+    wakingHint: string;
   };
   ticker: {
     ariaLabel: string;
@@ -181,6 +182,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       emptyHint: "Paste a contract address to enable Scan.",
       submit: "Scan",
       submitting: "Scanning…",
+      wakingHint: "First scan may take a minute while the free backend wakes up. Please wait.",
     },
     ticker: {
       ariaLabel: "Metrics ticker",
@@ -342,6 +344,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       emptyHint: "Tempel alamat kontrak agar tombol Pindai bisa dipakai.",
       submit: "Pindai",
       submitting: "Memindai…",
+      wakingHint: "Scan pertama mungkin menunggu sekitar satu menit saat backend gratis bangun. Mohon tunggu.",
     },
     ticker: {
       ariaLabel: "Ticker metrik",
