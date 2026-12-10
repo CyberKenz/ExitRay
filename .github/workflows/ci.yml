@@ -53,11 +53,12 @@ jobs:
       - name: Test (pytest)
         run: pytest -q
 
-      # Baseline measured 2026-12-09: domain line coverage 62%.
-      # Gate set at 60 (never decreases); AGENTS.md target is 90% — raise
-      # this number as coverage improves, do not lower it.
-      - name: Coverage gate (domain, baseline 62% -> fail-under 60)
-        run: pytest -q --ignore=tests/test_postgres_store.py --cov=src/exitray/domain --cov-fail-under=60
+      # Measured 2026-12-10: domain line+branch coverage 94%
+      # (amm 97%, concentration 96%, cohort 100%, risk 88%, validation 98%).
+      # Gate set at 90 combined (never decreases); AGENTS.md target is
+      # >=90% line / >=85% branch — raise this number as coverage improves.
+      - name: Coverage gate (domain, fail-under 90 with branch)
+        run: pytest -q --ignore=tests/test_postgres_store.py --cov=src/exitray/domain --cov-branch --cov-fail-under=90
 
   web:
     runs-on: ubuntu-latest
