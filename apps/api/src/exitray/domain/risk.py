@@ -207,9 +207,9 @@ def calculate_risk_index(
         confidence -= Decimal(str(penalties_cfg.get("authority_unknown", 0.10)))
         penalties.append(ConfidencePenalty("security unknown", Decimal(str(penalties_cfg.get("authority_unknown", 0.10)))))
 
-    # 5. Drift (MVP: default moderate 50 if no snapshot history yet, or unknown with penalty)
-    drift_score = Decimal(50)  # Neutral baseline for MVP without multi-snapshot history
-    components.append(RiskComponentScore("drift", drift_score, w_drift, drift_score * w_drift, "no history (baseline)"))
+    # 5. Drift: no multi-snapshot history in MVP -> unavailable (None score),
+    # never a fabricated baseline. Penalty only, per risk-engine.md.
+    components.append(RiskComponentScore("drift", None, w_drift, None, "no history"))
     confidence -= Decimal(str(penalties_cfg.get("drift_unknown", 0.05)))
     penalties.append(ConfidencePenalty("drift history unknown", Decimal(str(penalties_cfg.get("drift_unknown", 0.05)))))
 

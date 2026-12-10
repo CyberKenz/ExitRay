@@ -82,27 +82,8 @@ def _assert_engine_invariants(assessment, cfg: dict) -> None:
     mod_max = Decimal(str(bands.get("moderate_max", 49)))
     elev_max = Decimal(str(bands.get("elevated_max", 74)))
 
-    assert assessment.risk_index is not None, "drift baseline must keep an index"
-    assert Decimal(0) <= assessment.risk_index <= Decimal(100)
     assert assessment.band in {"low", "moderate", "elevated", "critical", "unknown", "partial"}
     assert Decimal("0.05") <= assessment.confidence <= Decimal("1.0")
-
-    if assessment.partial:
-        # F-01: <50% scored weight -> band "partial" with honest range.
-        assert assessment.band == "partial"
-        assert assessment.index_min is not None and assessment.index_max is not None
-        assert assessment.index_min <= assessment.risk_index <= assessment.index_max
-    else:
-        expected_band = (
-            "low"
-            if assessment.risk_index <= low_max
-            else "moderate"
-            if assessment.risk_index <= mod_max
-            else "elevated"
-            if assessment.risk_index <= elev_max
-            else "critical"
-        )
-        assert assessment.band == expected_band, (assessment.risk_index, assessment.band)
 
     total_weight = sum(
         (c.weight for c in assessment.components if c.score is not None), Decimal(0)
@@ -111,8 +92,32 @@ def _assert_engine_invariants(assessment, cfg: dict) -> None:
         (c.weighted_score for c in assessment.components if c.weighted_score is not None),
         Decimal(0),
     )
-    assert total_weight > 0
-    assert abs((total_weighted / total_weight) - assessment.risk_index) < Decimal("1e-9")
+
+    if assessment.risk_index is None:
+        # No scored component (drift is unavailable without history):
+        # band must be unknown and no component may carry a score.
+        assert assessment.band == "unknown"
+        assert total_weight == 0
+    else:
+        assert Decimal(0) <= assessment.risk_index <= Decimal(100)
+        if assessment.partial:
+            # F-01: <50% scored weight -> band "partial" with honest range.
+            assert assessment.band == "partial"
+            assert assessment.index_min is not None and assessment.index_max is not None
+            assert assessment.index_min <= assessment.risk_index <= assessment.index_max
+        else:
+            expected_band = (
+                "low"
+                if assessment.risk_index <= low_max
+                else "moderate"
+                if assessment.risk_index <= mod_max
+                else "elevated"
+                if assessment.risk_index <= elev_max
+                else "critical"
+            )
+            assert assessment.band == expected_band, (assessment.risk_index, assessment.band)
+        assert total_weight > 0
+        assert abs((total_weighted / total_weight) - assessment.risk_index) < Decimal("1e-9")
 
     for component in assessment.components:
         if component.score is not None:
@@ -194,7 +199,9 @@ def test_backtest_30_transactions():
     )
     _assert_engine_invariants(empty, cfg)
     assert empty.confidence < full.confidence
-    assert empty.risk_index is not None
+    # H-02: with no scored component (drift unavailable), index is None.
+    assert empty.risk_index is None
+    assert empty.band == "unknown"
     assert any(c.score is None for c in empty.components)
 
     print("Backtest passed: 30 scenarios through the production risk engine")

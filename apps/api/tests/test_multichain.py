@@ -223,8 +223,8 @@ def test_risk_evm_unknown_security_penalized() -> None:
 
 
 def test_risk_partial_when_available_weight_below_half() -> None:
-    # F-01: light-mode data (only security + drift scored = 25% weight) must
-    # never produce a plain low/moderate/elevated band.
+    # F-01: light-mode data (only security scored = 15% weight; drift is
+    # unavailable without history) must never produce a plain band.
     sec = SecurityInfo(
         chain="base", source="goplus", is_honeypot=False,
         buy_tax=Decimal(0), sell_tax=Decimal(0), is_mintable=False,
@@ -236,6 +236,20 @@ def test_risk_partial_when_available_weight_below_half() -> None:
     assert r.index_min is not None and r.index_max is not None
     assert r.index_min <= r.risk_index <= r.index_max
     assert r.index_max - r.index_min >= Decimal(50)  # wide honest range
+
+
+def test_risk_drift_unavailable_without_history() -> None:
+    # H-02: drift must be unavailable (None), never a fabricated baseline 50.
+    sec = SecurityInfo(
+        chain="base", source="goplus", is_honeypot=False,
+        buy_tax=Decimal(0), sell_tax=Decimal(0), is_mintable=False,
+        lp_status="locked",
+    )
+    r = calculate_risk_index(None, None, None, sec, None, chain_type="EVM")
+    comp = next(c for c in r.components if c.name == "drift")
+    assert comp.score is None
+    assert comp.weighted_score is None
+    assert any(p.reason == "drift history unknown" for p in r.penalties)
 
 
 def test_risk_full_data_not_partial() -> None:
