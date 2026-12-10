@@ -56,20 +56,23 @@ Deploy produksi mengikuti [docs/deployment.md](docs/deployment.md).
 
 ## Deployment (free tier, launch-hardening 2026-12-10)
 
-Stack: Neon Postgres (free, `sslmode=require`) + Render free Web Service
-(`render.yaml`, Docker, health `/v1/health`) + frontend Vercel Hobby
-(root `apps/web`) atau Cloudflare/Netlify bila dipakai komersial.
-CI: `.github/workflows/ci.yml` (gate) lalu `.github/workflows/deploy.yml`
-memicu Render deploy hook; frontend lewat integrasi Git Vercel.
+Stack: Neon Postgres (free, `sslmode=require`) + SnapDeploy free container
+(Docker, health `/v1/health`, tanpa kartu kredit; `render.yaml` disimpan
+sebagai alternatif) + frontend Vercel Hobby (root `apps/web`) atau
+Cloudflare/Netlify bila dipakai komersial.
+CI: `.github/workflows/ci.yml` (gate) lalu `.github/workflows/deploy.yml`;
+backend SnapDeploy auto-deploy dari GitHub, frontend lewat integrasi Git Vercel.
 
 Langkah manual (akun dan secret hanya di dashboard platform, tidak pernah di repo/chat):
 1. Buat repo GitHub dari repo ini, push branch `main`.
 2. Neon: buat project + database, ambil connection string. Jalankan bootstrap
    idempoten: `SCHEMA_SQL` di `worker/snapshot_writer.py` lalu
    `worker/migrations/002_*.sql`, `003_*.sql`, `004_*.sql` (urutan nomor).
-3. Render: buat service dari `render.yaml`, isi env `DATABASE_URL`,
+3. SnapDeploy: buat container dari repo GitHub (Dockerfile
+   `apps/api/Dockerfile`, build context root), isi env `DATABASE_URL`,
    `HELIUS_API_KEY`, `DEVICE_SECRET`, `CORS_ORIGINS`, `EXITRAY_PUBLIC_WEB_URL`.
-   Simpan deploy hook URL sebagai GitHub secret `RENDER_DEPLOY_HOOK`.
+   Alternatif Render: service dari `render.yaml` + deploy hook sebagai
+   GitHub secret `RENDER_DEPLOY_HOOK`.
 4. Frontend: import repo, root directory `apps/web`, set
    `NEXT_PUBLIC_API_BASE` ke URL backend HTTPS. Build produksi gagal bila
    variabel ini kosong.
