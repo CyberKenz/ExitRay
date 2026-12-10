@@ -64,7 +64,17 @@ app = FastAPI(title="ExitRay API", version=__version__)
 # scaling beyond one instance. EXITRAY_RATE_LIMIT_PER_MIN must be positive
 # (0 raises at startup — fail fast, never silently unlimited).
 _RATE_LIMIT_PER_MIN = int(os.environ.get("EXITRAY_RATE_LIMIT_PER_MIN", "600"))
-_rate_lock = threading.Lock()
+try:
+    _rate_lock: Any = threading.Lock()
+except Exception:  # noqa: BLE001 - Workers isolates are single-threaded; lock may be unavailable.
+    class _NoLock:
+        def __enter__(self) -> None:
+            return None
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    _rate_lock = _NoLock()
 _rate_buckets: dict[str, tuple[float, float]] = {}
 
 if _RATE_LIMIT_PER_MIN <= 0:

@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "exitray-api",
+  "main": "src/worker.py",
+  "compatibility_date": "2026-12-10",
+  "compatibility_flags": [
+    "python_workers",
+    "python_dedicated_snapshot"
+  ],
+  "vars": {
+    "APP_ENV": "production",
+    "CONFIG_PATH": "config/risk.yaml",
+    "CHAINS_PATH": "config/chains.yaml"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "REPLACE_WITH_HYPERDRIVE_CONFIG_ID"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

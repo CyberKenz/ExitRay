@@ -17,6 +17,8 @@ htmlcov/
 node_modules/
 .next/
 *.tsbuildinfo
+.open-next/
+.wrangler/
 dist/
 coverage/
 
