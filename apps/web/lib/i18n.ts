@@ -132,12 +132,17 @@ export type PageCopy = {
     caNotRecognized: string;
     providerUnavailable: string;
     evmNotSupported: string;
+    chainRequired: string;
+    chainUnsupported: string;
+    rateLimited: string;
+    deviceRequired: string;
   };
   footer: {
     disclaimerLabel: string;
     disclaimerLead: string;
     disclaimerBody: string;
     sourcesLabel: string;
+    sourcesText: string;
   };
   /** Public share page (/s/{mint}); additive, the home page ignores it. */
   share: {
@@ -287,9 +292,15 @@ export const pageCopy: Record<Lang, PageCopy> = {
       providerUnavailable: "Data source is busy right now. Try again in a moment.",
       evmNotSupported:
         "EVM addresses are not supported yet. Share links are Solana-only.",
+      chainRequired: "Select a chain for this EVM address, or use a Solana address.",
+      chainUnsupported: "This chain is not supported yet. Try Solana, Base, or BNB Chain.",
+      rateLimited: "Too many requests. Wait a moment and try again.",
+      deviceRequired: "Device identifier required. Reload the page and try again.",
     },
     footer: {
       sourcesLabel: "Data sources",
+      sourcesText:
+        "Market data by GeckoTerminal · Security by RugCheck (Solana), GoPlus (EVM), and Honeypot.is · Deep scan by Helius",
       disclaimerLabel: "Disclaimer",
       disclaimerLead: "Not financial advice.",
       disclaimerBody:
@@ -443,9 +454,15 @@ export const pageCopy: Record<Lang, PageCopy> = {
       providerUnavailable: "Sumber data sedang sibuk. Coba lagi sebentar.",
       evmNotSupported:
         "Alamat EVM belum didukung. Tautan berbagi hanya untuk Solana.",
+      chainRequired: "Pilih chain untuk alamat EVM ini, atau gunakan alamat Solana.",
+      chainUnsupported: "Chain ini belum didukung. Coba Solana, Base, atau BNB Chain.",
+      rateLimited: "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.",
+      deviceRequired: "Identitas perangkat diperlukan. Muat ulang halaman lalu coba lagi.",
     },
     footer: {
       sourcesLabel: "Sumber data",
+      sourcesText:
+        "Data pasar oleh GeckoTerminal · Keamanan oleh RugCheck (Solana), GoPlus (EVM), dan Honeypot.is · Deep scan oleh Helius",
       disclaimerLabel: "Penafian",
       disclaimerLead: "Bukan nasihat keuangan.",
       disclaimerBody:
@@ -484,6 +501,10 @@ export function renderErrorMessage(copy: PageCopy, error: ScanError): string {
   if (error.code === "CA_NOT_RECOGNIZED") return copy.error.caNotRecognized;
   if (error.code === "PROVIDER_UNAVAILABLE") return copy.error.providerUnavailable;
   if (error.code === "EVM_NOT_SUPPORTED") return copy.error.evmNotSupported;
+  if (error.code === "CHAIN_REQUIRED") return copy.error.chainRequired;
+  if (error.code === "CHAIN_UNSUPPORTED") return copy.error.chainUnsupported;
+  if (error.code === "RATE_LIMITED") return copy.error.rateLimited;
+  if (error.code === "DEVICE_REQUIRED") return copy.error.deviceRequired;
   if (error.code === "SHARE_NOT_FOUND") return copy.share.unexpected;
   if (error.code === "INVALID_MINT") return copy.share.invalidMint;
   if (error.code === "SCAN_NOT_COMPLETED") return copy.share.unexpected;

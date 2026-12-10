@@ -36,7 +36,7 @@ const REPORT_FIXTURE = {
       { name: "liquidity_fragility", score: null, weight: "0.3", weighted_score: null, reason: "pool or liquidity unknown" },
       { name: "launch_cohort", score: "30", weight: "0.2", weighted_score: "6", reason: null },
       { name: "security", score: "0", weight: "0.15", weighted_score: "0", reason: null },
-      { name: "drift", score: "50", weight: "0.1", weighted_score: "5", reason: "no history (baseline)" },
+      { name: "drift", score: null, weight: "0.1", weighted_score: null, reason: "no history" },
     ],
     penalties: [
       { reason: "holders unknown", penalty: "0.25" },
@@ -89,7 +89,7 @@ await page.fill("#mint", MINT);
 await page.click("button.shiny-btn");
 await page.waitForSelector("#card-risk");
 
-const riskCard = page.locator('section[aria-labelledby="card-risk"]');
+const riskCard = page.locator('section[aria-labelledby="card-risk-title"]');
 await riskCard.waitFor();
 
 const riskText = await riskCard.innerText();

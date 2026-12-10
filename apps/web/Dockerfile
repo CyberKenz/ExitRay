@@ -17,15 +17,11 @@ RUN npm run build
 
 FROM base AS run
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000
-# Standalone output: copy .next/standalone for minimal container
-COPY --from=deps --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/.next ./.next
-COPY --from=build --chown=node:node /app/package.json ./package.json
-COPY --from=build --chown=node:node /app/public ./public
-COPY --from=build --chown=node:node /app/next.config.* ./
-# Standalone server files (if output: "standalone" in next.config.ts)
+# Standalone output only: traced server + minimal node_modules in
+# .next/standalone, plus static assets and public files.
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./static
+COPY --from=build --chown=node:node /app/public ./public
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

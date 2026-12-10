@@ -38,6 +38,12 @@ function isSecurity(value: unknown): value is NonNullable<Report["security"]> {
   if (value.buy_tax !== undefined && value.buy_tax !== null && typeof value.buy_tax !== "string") return false;
   if (value.sell_tax !== undefined && value.sell_tax !== null && typeof value.sell_tax !== "string") return false;
   if (value.owner_address !== undefined && value.owner_address !== null && typeof value.owner_address !== "string") return false;
+  if (value.transfer_pausable !== undefined && value.transfer_pausable !== null && typeof value.transfer_pausable !== "boolean") return false;
+  if (value.is_blacklisted !== undefined && value.is_blacklisted !== null && typeof value.is_blacklisted !== "boolean") return false;
+  if (value.cannot_sell_all !== undefined && value.cannot_sell_all !== null && typeof value.cannot_sell_all !== "boolean") return false;
+  if (value.slippage_modifiable !== undefined && value.slippage_modifiable !== null && typeof value.slippage_modifiable !== "boolean") return false;
+  if (value.can_take_back_ownership !== undefined && value.can_take_back_ownership !== null && typeof value.can_take_back_ownership !== "boolean") return false;
+  if (value.owner_change_balance !== undefined && value.owner_change_balance !== null && typeof value.owner_change_balance !== "boolean") return false;
   return true;
 }
 

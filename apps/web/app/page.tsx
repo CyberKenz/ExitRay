@@ -16,6 +16,7 @@ import {
   type ScanError,
   type StatusState,
 } from "@/lib/i18n";
+import { isReport } from "@/lib/guards";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
 const LANG_STORAGE_KEY = "exitray.lang";
@@ -107,14 +108,19 @@ export default function Home() {
     setReport(null);
     setStatus({ kind: "scanning", mint: target });
 
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    let outcome: "ready" | "error" = "error";
+
     try {
-      const resp = await fetch(`${API_BASE}/v1/tokens/${target}/report`);
-      const body = (await resp.json().catch(() => null)) as
-        | (Report & Partial<ProblemDetails>)
-        | null;
+      const resp = await fetch(
+        `${API_BASE}/v1/tokens/${encodeURIComponent(target)}/report`,
+        { signal: controller.signal },
+      );
+      const body = (await resp.json().catch(() => null)) as unknown;
 
       if (!resp.ok) {
-        const problem: Partial<ProblemDetails> = body ?? {};
+        const problem = (body ?? {}) as Partial<ProblemDetails>;
         // Server RFC 9457 messages are English and shown as-is; only our own
         // fallbacks go through the dictionary.
         setError({
@@ -127,12 +133,13 @@ export default function Home() {
         setStatus({ kind: "failed", code: problem.code });
         return;
       }
-      if (!body || typeof body !== "object" || !("modules" in body)) {
+      if (!isReport(body)) {
         setError({ fallback: "unexpected" });
         setPhase("error");
         setStatus({ kind: "unexpected" });
         return;
       }
+      outcome = "ready";
       setReport(body);
       setPhase("ready");
       setStatus({ kind: "ready" });
@@ -141,12 +148,28 @@ export default function Home() {
       setPhase("error");
       setStatus({ kind: "network" });
     } finally {
+      clearTimeout(timeout);
       scanInFlight.current = false;
       if (restoreFocusToStatus.current) {
         restoreFocusToStatus.current = false;
-        // The status line is always mounted; one frame lets the ready/error
-        // state paint before focus moves (and scrolls it into view).
+        // One frame lets the ready/error state paint before focus moves.
+        // On success, bring the risk card into view and focus it; on
+        // error, return focus to the always-mounted status line.
         requestAnimationFrame(() => {
+          if (outcome === "ready") {
+            const card = document.getElementById("card-risk");
+            if (card) {
+              const reduced = window.matchMedia(
+                "(prefers-reduced-motion: reduce)",
+              ).matches;
+              card.scrollIntoView({
+                behavior: reduced ? "auto" : "smooth",
+                block: "start",
+              });
+              card.focus({ preventScroll: true });
+              return;
+            }
+          }
           document.getElementById("status-line")?.focus();
         });
       }
@@ -265,7 +288,7 @@ export default function Home() {
             </p>
             <p className="footer-sources">
               <span className="footer-sources-label">{copy.footer.sourcesLabel}:</span>{" "}
-              Market data by GeckoTerminal · Security by RugCheck (Solana) / GoPlus (EVM)
+              {copy.footer.sourcesText}
             </p>
           </div>
 

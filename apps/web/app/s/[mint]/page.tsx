@@ -69,7 +69,12 @@ export default function SharePage() {
     setPhase({ kind: "loading" });
     setError(null);
 
-    fetch(`${API_BASE}/v1/share/mint/${encodeURIComponent(mint)}`)
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+
+    fetch(`${API_BASE}/v1/share/mint/${encodeURIComponent(mint)}`, {
+      signal: controller.signal,
+    })
       .then(async (resp) => {
         const body = (await resp.json().catch(() => null)) as unknown;
         if (!resp.ok) {
@@ -99,8 +104,15 @@ export default function SharePage() {
         const err: ScanError = { fallback: "network" };
         setError(err);
         setPhase({ kind: "error", error: err });
-      });
-  }, [mint, lang]);
+      })
+      .finally(() => clearTimeout(timeout));
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+    // lang intentionally excluded: language only changes copy, not data.
+  }, [mint]);
 
   return (
     <div className="page page-share">
@@ -144,7 +156,7 @@ export default function SharePage() {
           <div className="footer-brand-block">
             <p className="footer-sources">
               <span className="footer-sources-label">{copy.footer.sourcesLabel}:</span>{" "}
-              Market data by GeckoTerminal · Security by RugCheck (Solana) / GoPlus (EVM)
+              {copy.footer.sourcesText}
             </p>
           </div>
           <span className="footer-rule" aria-hidden="true" />

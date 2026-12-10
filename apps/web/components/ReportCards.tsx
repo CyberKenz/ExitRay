@@ -199,6 +199,18 @@ function SecurityCard({ report, lang, copy }: { report: Report; lang: Lang; copy
               <Row label={copy.row.proxy}>
                 <BooleanState value={sec.is_proxy ?? null} lang={lang} copy={copy} />
               </Row>
+              <Row label={copy.row.transferPausable}>
+                <BooleanState value={sec.transfer_pausable ?? null} lang={lang} copy={copy} />
+              </Row>
+              <Row label={copy.row.blacklisted}>
+                <BooleanState value={sec.is_blacklisted ?? null} lang={lang} copy={copy} />
+              </Row>
+              <Row label={copy.row.cannotSellAll}>
+                <BooleanState value={sec.cannot_sell_all ?? null} lang={lang} copy={copy} />
+              </Row>
+              <Row label={copy.row.slippageModifiable}>
+                <BooleanState value={sec.slippage_modifiable ?? null} lang={lang} copy={copy} />
+              </Row>
             </>
           ) : (
             <>
@@ -318,7 +330,7 @@ function RiskCard({ report, lang, copy }: { report: Report; lang: Lang; copy: Re
   const penalties = risk?.penalties ?? [];
 
   return (
-    <section className={`card card-risk ${bandClass}`} aria-labelledby="card-risk" id="card-risk">
+    <section className={`card card-risk ${bandClass}`} aria-labelledby="card-risk-title" id="card-risk" tabIndex={-1}>
       <header className="card-head">
         <h2 className="card-title" id="card-risk-title">
           {copy.card.risk}

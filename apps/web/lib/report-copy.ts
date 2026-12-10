@@ -29,6 +29,10 @@ export type ReportCopy = {
     mintable: string;
     owner: string;
     proxy: string;
+    transferPausable: string;
+    blacklisted: string;
+    cannotSellAll: string;
+    slippageModifiable: string;
   };
   state: {
     present: string;
@@ -138,6 +142,10 @@ export const reportCopy: Record<Lang, ReportCopy> = {
       mintable: "Mintable",
       owner: "Owner",
       proxy: "Proxy contract",
+      transferPausable: "Transfer pausable",
+      blacklisted: "Blacklisted",
+      cannotSellAll: "Cannot sell all",
+      slippageModifiable: "Slippage modifiable",
     },
     state: {
       present: "Present",
@@ -319,6 +327,10 @@ export const reportCopy: Record<Lang, ReportCopy> = {
       mintable: "Bisa mint",
       owner: "Owner",
       proxy: "Kontrak proxy",
+      transferPausable: "Transfer bisa dijeda",
+      blacklisted: "Daftar hitam",
+      cannotSellAll: "Tidak bisa jual semua",
+      slippageModifiable: "Slippage bisa diubah",
     },
     state: {
       present: "Ada",

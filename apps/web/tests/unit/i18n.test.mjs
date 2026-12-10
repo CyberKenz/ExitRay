@@ -50,6 +50,20 @@ describe("renderErrorMessage", () => {
     const err = { fallback: "network" };
     assert.equal(renderErrorMessage(pageCopy.en, err), pageCopy.en.error.network);
   });
+
+  test("maps CHAIN_REQUIRED, CHAIN_UNSUPPORTED, RATE_LIMITED, DEVICE_REQUIRED", () => {
+    const cases = [
+      ["CHAIN_REQUIRED", "chainRequired"],
+      ["CHAIN_UNSUPPORTED", "chainUnsupported"],
+      ["RATE_LIMITED", "rateLimited"],
+      ["DEVICE_REQUIRED", "deviceRequired"],
+    ];
+    for (const [code, key] of cases) {
+      const err = { code, fallback: "requestFailed", httpStatus: 400 };
+      assert.equal(renderErrorMessage(pageCopy.en, err), pageCopy.en.error[key], code);
+      assert.equal(renderErrorMessage(pageCopy.id, err), pageCopy.id.error[key], code);
+    }
+  });
 });
 
 describe("guards", () => {
@@ -66,6 +80,24 @@ describe("guards", () => {
       modules: { pool: "ok", security: "ok" },
       pool: { address: "test", dex: "Raydium", reserve_usd: "100", price_usd: "0.01" },
       security: { mint_authority_present: true, freeze_authority_present: false, lp_status: "locked", lp_pct_locked: "50" },
+    };
+    assert.equal(isReport(valid), true);
+  });
+
+  test("isReport accepts EVM security fields", () => {
+    const valid = {
+      modules: { pool: "ok", security: "ok" },
+      pool: null,
+      security: {
+        lp_status: "unknown",
+        lp_pct_locked: null,
+        mint_authority_present: null,
+        freeze_authority_present: null,
+        transfer_pausable: true,
+        is_blacklisted: false,
+        cannot_sell_all: true,
+        slippage_modifiable: false,
+      },
     };
     assert.equal(isReport(valid), true);
   });
