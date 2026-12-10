@@ -149,12 +149,13 @@ export default function Home() {
       setPhase("ready");
       setStatus({ kind: "ready" });
     } catch {
-      if (attempt < 2) {
+      if (attempt < 3) {
         // Free-tier backend may have been asleep: its wake response (503
         // without CORS headers) blocks the fetch. Retry with backoff
-        // (3s, then 10s) while the backend wakes.
+        // (5s, 20s, 45s) covering the ~60s wake window.
         keepFocusOnRetry.current = restoreFocusToStatus.current;
-        setTimeout(() => void scan(undefined, attempt + 1), attempt === 0 ? 3000 : 10000);
+        const delays = [5000, 20000, 45000];
+        setTimeout(() => void scan(undefined, attempt + 1), delays[attempt]);
         return;
       }
       setError({ fallback: "network" });

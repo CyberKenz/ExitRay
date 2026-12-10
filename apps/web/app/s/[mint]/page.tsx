@@ -104,12 +104,14 @@ export default function SharePage() {
           setPhase({ kind: "ready" });
         })
         .catch(() => {
-          if (attempt === 0) {
+          if (attempt < 3) {
             // Backend may have been asleep (503 without CORS headers
-            // blocks the fetch). Retry once after a short pause.
+            // blocks the fetch). Retry with backoff (5s, 20s, 45s)
+            // covering the ~60s wake window.
+            const delays = [5000, 20000, 45000];
             setTimeout(() => {
-              cleanup = load(1);
-            }, 3000);
+              cleanup = load(attempt + 1);
+            }, delays[attempt]);
             return;
           }
           const err: ScanError = { fallback: "network" };
