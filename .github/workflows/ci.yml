@@ -61,7 +61,9 @@ jobs:
         run: pytest -q --ignore=tests/test_postgres_store.py --cov=src/exitray/domain --cov-branch --cov-fail-under=90
 
   web:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest (26.04) dropped font packages that
+    # `playwright install --with-deps` apt-installs; 24.04 still has them.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: apps/web
