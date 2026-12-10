@@ -83,8 +83,28 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Unit tests
+        run: npm test
+
       - name: Build
         run: npm run build
+        env:
+          NEXT_PUBLIC_API_BASE: http://localhost:8001
+
+      - name: Install Playwright chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Start production server for a11y audit
+        run: |
+          npm run start > /tmp/next-start.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/ >/dev/null && break
+            sleep 2
+          done
+          curl -sf http://localhost:3000/ >/dev/null
+
+      - name: Accessibility audit (axe)
+        run: npm run a11y
 
   secrets:
     runs-on: ubuntu-latest
