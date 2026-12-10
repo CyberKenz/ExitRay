@@ -42,8 +42,7 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+asyncpg://exitray:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/exitray
-      REDIS_URL: redis://redis:6379/0
-      EXITRAY_ALLOWED_ORIGINS: ${EXITRAY_ALLOWED_ORIGINS:?set EXITRAY_ALLOWED_ORIGINS}
+      CORS_ORIGINS: ${CORS_ORIGINS:?set CORS_ORIGINS}
       EXITRAY_PUBLIC_WEB_URL: ${EXITRAY_PUBLIC_WEB_URL:?set EXITRAY_PUBLIC_WEB_URL}
     depends_on:
       postgres:
@@ -64,7 +63,6 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+asyncpg://exitray:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/exitray
-      REDIS_URL: redis://redis:6379/0
       WATCH_MINTS: ${WATCH_MINTS:-}
     depends_on:
       postgres:

@@ -1,7 +1,10 @@
 """Snapshot writer — Minggu 1 critical path for Risk Drift.
 
 Writes token + snapshot rows to PostgreSQL. Schema here is the bootstrap
-subset of docs/data-model.md; Alembic migrations replace it from Minggu 2.
+subset of docs/data-model.md. Alembic adoption is deferred (launch
+hardening 2026-12-10): bootstrap + worker/migrations/*.sql stay
+idempotent (IF NOT EXISTS / guarded ALTER) so they are safe on managed
+Postgres such as Neon. No destructive operations.
 Run:  python -m exitray.worker.snapshot_writer
 Env:  DATABASE_URL (postgresql+asyncpg://...), TEST_MINT (optional)
 """
@@ -45,7 +48,7 @@ CREATE TABLE IF NOT EXISTS snapshots (
     hhi_supply_lb     NUMERIC(12,4),
     nakamoto          INTEGER,
     ecr5              NUMERIC(14,6),
-    risk_index        INTEGER,
+    risk_index        NUMERIC(5,2),
     risk_band         TEXT,
     confidence        NUMERIC(5,4),
     config_version    TEXT NOT NULL,

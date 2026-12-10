@@ -150,15 +150,20 @@ async def security_headers(request: Request, call_next: Any) -> Any:
 app.add_middleware(
     CORSMiddleware,
     # Restricted by default; production origins come from the environment.
+    # CORS_ORIGINS is the current name; EXITRAY_ALLOWED_ORIGINS is the
+    # legacy fallback kept for existing deployments.
     allow_origins=[
         origin.strip()
         for origin in os.environ.get(
-            "EXITRAY_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+            "CORS_ORIGINS",
+            os.environ.get(
+                "EXITRAY_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+            ),
         ).split(",")
         if origin.strip()
     ],
-    allow_methods=["GET", "POST"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "X-Device-ID", "Idempotency-Key", "Last-Event-ID"],
 )
 
 REPORT_CACHE_TTL_S = 60
@@ -527,7 +532,8 @@ async def get_report(
             negative_cache.set(neg_key, {"not_recognized": True})
             return _problem(
                 404, "CA_NOT_RECOGNIZED", "Address not recognized",
-                "Address not recognized or not supported yet.",
+                "Address not recognized or not supported yet. "
+                f"Supported EVM chains: {supported}.",
             )
     else:
         resolved = _resolve_chain(mint, chain)
@@ -934,7 +940,7 @@ def _device_hash(x_device_id: str | None) -> str | JSONResponse:
             "Device identifier required",
             "A valid X-Device-ID header is required",
         )
-    return hash_device_id(x_device_id.strip())
+    return hash_device_id(x_device_id.strip(), settings.device_secret)
 
 
 def _share_base_url() -> str:

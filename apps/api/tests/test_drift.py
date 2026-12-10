@@ -14,6 +14,14 @@ def test_hash_device_id():
     assert len(h1) == 64
 
 
+def test_hash_device_id_with_pepper():
+    plain = hash_device_id("device-123")
+    peppered = hash_device_id("device-123", "s3cret-pepper")
+    assert peppered != plain
+    assert len(peppered) == 64
+    assert peppered == hash_device_id("device-123", "s3cret-pepper")
+
+
 def test_drift_calculator_no_historical():
     res = DriftCalculator.calculate_delta({"risk_index": 50}, None)
     assert res["has_drift"] is False

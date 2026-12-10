@@ -17,7 +17,6 @@ import yaml
 class Settings:
     app_env: str = "dev"
     database_url: str = "postgresql+asyncpg://exitray:exitray@localhost:5432/exitray"
-    redis_url: str = "redis://localhost:6379/0"
     config_path: str = "config/risk.yaml"
     chains_path: str = "config/chains.yaml"
     # Number of trusted reverse proxies whose X-Forwarded-For we believe
@@ -25,23 +24,23 @@ class Settings:
     trusted_proxy_count: int = 0
     # repr=False: secret must never appear in logs/reprs.
     helius_api_key: str = field(default="", repr=False)
-    birdeye_api_key: str = field(default="", repr=False)
     device_secret: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> Settings:
+        app_env = os.environ.get("APP_ENV", "dev")
+        database_url = os.environ.get("DATABASE_URL", "")
+        if app_env == "production" and not database_url:
+            # Never fall back to the dev default (with dev password) in prod.
+            raise ValueError("DATABASE_URL is required when APP_ENV=production")
         return cls(
-            app_env=os.environ.get("APP_ENV", "dev"),
-            database_url=os.environ.get(
-                "DATABASE_URL",
-                "postgresql+asyncpg://exitray:exitray@localhost:5432/exitray",
-            ),
-            redis_url=os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
+            app_env=app_env,
+            database_url=database_url
+            or "postgresql+asyncpg://exitray:exitray@localhost:5432/exitray",
             config_path=os.environ.get("CONFIG_PATH", "config/risk.yaml"),
             chains_path=os.environ.get("CHAINS_PATH", "config/chains.yaml"),
             trusted_proxy_count=int(os.environ.get("EXITRAY_TRUSTED_PROXY_COUNT", "0")),
             helius_api_key=os.environ.get("HELIUS_API_KEY", ""),
-            birdeye_api_key=os.environ.get("BIRDEYE_API_KEY", ""),
             device_secret=os.environ.get("DEVICE_SECRET", ""),
         )
 

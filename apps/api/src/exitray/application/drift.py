@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 from decimal import Decimal
 from typing import Any
 
 
-def hash_device_id(device_id: str) -> str:
-    """Hash device ID with SHA-256 for secure server storage."""
-    return hashlib.sha256(device_id.encode("utf-8")).hexdigest()
+def hash_device_id(device_id: str, secret: str = "") -> str:
+    """Hash device ID for secure server storage.
+
+    With a secret configured (production), HMAC-SHA256 with the
+    DEVICE_SECRET pepper; without one (dev), plain SHA-256.
+    """
+    payload = device_id.encode("utf-8")
+    if secret:
+        return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+    return hashlib.sha256(payload).hexdigest()
 
 
 class DriftCalculator:

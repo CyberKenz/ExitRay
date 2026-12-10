@@ -31,13 +31,22 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         if self._own_client:
             await self._client.aclose()
 
+    def _redacted(self, text: str) -> str:
+        """Strip the API key from any text bound for logs/exceptions."""
+        key = self._settings.helius_api_key
+        return text.replace(key, "***") if key else text
+
     async def _rpc(self, method: str, params: list[Any]) -> Any:
         payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-        resp = await self._client.post(self._base_url, json=payload)
-        resp.raise_for_status()
+        try:
+            resp = await self._client.post(self._base_url, json=payload)
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            # httpx errors embed the request URL, which contains the key.
+            raise httpx.HTTPError(self._redacted(str(exc))) from None
         data = resp.json()
         if "error" in data:
-            raise httpx.HTTPError(f"RPC error: {data['error']}")
+            raise httpx.HTTPError(self._redacted(f"RPC error: {data['error']}"))
         return data["result"]
 
     async def get_largest_accounts(self, mint: str) -> list[HolderInfo]:
