@@ -8,11 +8,11 @@ Ringkasan implementasi dari dokumen desain §11.
 |---|---|---|
 | Domain unit | pytest | ≥90% line, ≥85% branch pada `domain/` |
 | Application + pipeline | pytest + fake adapter | ≥80% |
-| Adapter contract | respx/vcrpy + fixture | 100% endpoint terpakai punya fixture |
+| Adapter contract | fixture JSON langsung | 6 fixture (GeckoTerminal pools, GoPlus, Honeypot.is); target 100% endpoint terpakai punya fixture |
 | Property-based | Hypothesis | Semua invariansi di bawah |
-| Integration | testcontainers (Postgres, Redis) | Skenario kritis di bawah |
-| Frontend unit | Vitest | ≥70% komponen kritis |
-| E2E | Playwright | Smoke wajib hijau |
+| Integration | Postgres service container (CI) | Skenario kritis di bawah; lokal skip tanpa `EXITRAY_TEST_DATABASE_URL` |
+| Frontend unit | node:test via tsx | 15 test (i18n, guards, error mapping); target Vitest ≥70% komponen kritis belum tercapai |
+| E2E | Playwright (a11y script) | axe audit ada; skenario E2E-01..07 belum terimplementasi |
 | **Total backend** | — | **≥80%** (bukan 100%) |
 
 ## Unit Test Domain
@@ -41,9 +41,9 @@ Counterexample Hypothesis disimpan sebagai regression test eksplisit.
 
 ## Contract Test
 
-Fixture respons nyata tersanitasi per endpoint: GeckoTerminal (pools/pool/token), DexScreener (token/pair), RugCheck (report), RPC (`getTokenLargestAccounts`, `getMultipleAccounts`, `getSignaturesForAddress`, `getTransaction`, `getAccountInfo`, `getTokenSupply`). Setiap fixture menguji: field wajib terpetakan; field hilang → `unknown` (bukan exception); tipe tak terduga → error terstruktur. Perekaman via `scripts/record_fixtures.py` dengan key staging; fixture >90 hari direkam ulang.
+Fixture respons nyata tersanitasi per endpoint: GeckoTerminal (pools), GoPlus, Honeypot.is — 6 file di `tests/fixtures/` (Base/BSC), dimuat langsung oleh test parser. Belum ada: fixture DexScreener, RugCheck report, dan RPC (`getTokenLargestAccounts`, `getMultipleAccounts`, `getSignaturesForAddress`, `getTransaction`, `getAccountInfo`, `getTokenSupply`); tooling respx/vcrpy dan `scripts/record_fixtures.py` belum ada (target desain). Setiap fixture menguji: field wajib terpetakan; field hilang → `unknown` (bukan exception); tipe tak terduga → error terstruktur.
 
-## Integration Test (testcontainers)
+## Integration Test (Postgres service container)
 
 1. Cold scan end-to-end (fake adapter) → snapshot tersimpan, payload sesuai skema.
 2. Request kedua dalam TTL → 0 provider call.
@@ -78,7 +78,8 @@ Semua perintah dijalankan dari repo yang sama; kutip hasil apa adanya.
 
 | Gate | Perintah | Hasil |
 |---|---|---|
-| Suite backend | `cd apps/api && PYTHONPATH=src python3 -m pytest tests/ -q` | 56 passed, 3 skipped (integration DB butuh env) |
+| Suite backend | `cd apps/api && python -m pytest -q` | 124 passed, 3 skipped (2026-12-10; integration DB butuh env) |
+| Coverage domain | `pytest -q --cov=src/exitray/domain --cov-branch` | 94% line+branch (2026-12-10), gate CI fail-under 90 |
 | Watchlist/share contract | `python3 -m pytest tests/test_watchlist_api.py tests/test_share_api.py -q` | 13 passed: 401 DEVICE_REQUIRED, 409 limit, 204 hapus, 503 saat DB mati, share durable |
 | Persistensi Postgres | `EXITRAY_TEST_DATABASE_URL=postgresql://exitray:exitray@localhost:55432/exitray python3 -m pytest tests/test_postgres_store.py -q` | 3 passed pada Postgres 16-alpine: batas 3, dua add paralel tidak melewati batas, share bertahan tanpa scan_state + expiry |
 | Matriks mesin risiko | `python3 -m pytest tests/test_backtest.py -v` | 30 skenario lulus invariansi (bobot, band, confidence, monotonisitas) |
@@ -100,7 +101,6 @@ Catatan kejujuran:
 ## CI Gates
 
 ```
-PR → ruff + mypy(strict domain) → unit+property → contract → integration
-   → vitest → playwright smoke → gitleaks + pip-audit → coverage artifact
+PR → ruff + mypy(strict domain+application) → pytest + coverage gate (domain, fail-under 90) → contract fixtures → web: typecheck + unit test + build + a11y (axe) → gitleaks + pip-audit + npm audit
 Merge → build image → staging → smoke → promosi manual ke prod
 ```
