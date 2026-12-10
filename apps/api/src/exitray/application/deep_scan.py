@@ -13,10 +13,52 @@ from exitray.domain.amm import simulate_cpmm_waterfall
 from exitray.domain.cohort import analyze_launch_cohort
 from exitray.domain.concentration import calculate_concentration
 from exitray.ports.deep import (
+    CPMMWaterfall,
     DeepScanResult,
 )
 from exitray.ports.pool import PoolInfo
 from exitray.ports.security import SecurityInfo
+
+# Pool types the CPMM waterfall can simulate (clmm/dlmm as lower bound).
+_SIMULATABLE_POOL_TYPES = ("cpmm", "clmm", "dlmm")
+
+
+def _pool_type(pool_info: PoolInfo | None) -> str:
+    """Pool type from provider data only; anything else is unknown."""
+    if pool_info and pool_info.pool_type in _SIMULATABLE_POOL_TYPES:
+        return pool_info.pool_type
+    return "unknown"
+
+
+def _reserve_base(pool_info: PoolInfo | None, pool_type: str) -> Decimal | None:
+    """Estimate base reserve for symmetric CPMM pools only.
+
+    reserve_usd ~= 2 * reserve_base * price_usd holds only when both
+    sides carry equal USD value. For any other pool type the estimate
+    would be fabricated, so the reserve stays unknown (None).
+    """
+    if pool_type != "cpmm" or pool_info is None:
+        return None
+    if not pool_info.reserve_usd or not pool_info.price_usd:
+        return None
+    if pool_info.price_usd <= 0:
+        return None
+    return pool_info.reserve_usd / (Decimal(2) * pool_info.price_usd)
+
+
+def _unknown_waterfall(pool_type: str) -> CPMMWaterfall:
+    """Waterfall placeholder when fee/type/reserves are unavailable."""
+    return CPMMWaterfall(
+        pool_type=pool_type,
+        points=[],
+        top1_impact_pct=None,
+        top3_impact_pct=None,
+        top5_impact_pct=None,
+        top10_impact_pct=None,
+        saturated=False,
+        confidence=0.0,
+        label="unknown: fee, pool type, or reserves unavailable",
+    )
 
 
 class DeepScanService:
@@ -56,18 +98,13 @@ class DeepScanService:
             # 4. Merge amounts
             classified = merge_amounts(holders, classified)
 
-            # 5. Calculate concentration metrics
-            pool_reserve_base = None
-            pool_price_usd = None
-            if pool_info and pool_info.reserve_usd and pool_info.price_usd:
-                # Estimate base reserve from USD reserve and price
-                pool_price_usd = pool_info.price_usd
-                # reserve_usd = reserve_base * price_usd + reserve_quote
-                # For CPMM, reserve_base * price_usd ≈ reserve_quote (roughly)
-                # So reserve_usd ≈ 2 * reserve_base * price_usd
-                # reserve_base ≈ reserve_usd / (2 * price_usd)
-                if pool_price_usd > 0:
-                    pool_reserve_base = pool_info.reserve_usd / (Decimal(2) * pool_price_usd)
+            # 5. Pool type/fee/reserves from provider data only (H-01):
+            # unknown fee or type means no simulation, never a guess.
+            pool_type = _pool_type(pool_info)
+            fee_bps = pool_info.fee_bps if pool_info else None
+            pool_price_usd = pool_info.price_usd if pool_info else None
+            pool_reserve_base = _reserve_base(pool_info, pool_type)
+            reserve_quote = pool_info.reserve_usd if pool_info else None
 
             concentration = calculate_concentration(
                 classified,
@@ -75,16 +112,25 @@ class DeepScanService:
                 pool_price_usd,
             )
 
-            # 6. Simulate CPMM waterfall
-            fee_bps = 25  # Default 0.25%; production reads from pool
-            cpmm_waterfall = simulate_cpmm_waterfall(
-                classified,
-                pool_reserve_base or Decimal(0),
-                pool_info.reserve_usd or Decimal(0) if pool_info else Decimal(0),
-                fee_bps,
-                pool_price_usd,
-                pool_type="cpmm",  # Would detect from pool DEX in production
-            )
+            # 6. Simulate CPMM waterfall only with known fee + reserves.
+            # Unknown inputs yield an unknown waterfall; the risk engine
+            # then scores liquidity_fragility as None (no fabricated impact).
+            if (
+                fee_bps is not None
+                and pool_type in _SIMULATABLE_POOL_TYPES
+                and pool_reserve_base
+                and reserve_quote
+            ):
+                cpmm_waterfall = simulate_cpmm_waterfall(
+                    classified,
+                    pool_reserve_base,
+                    reserve_quote,
+                    fee_bps,
+                    pool_price_usd,
+                    pool_type=pool_type,
+                )
+            else:
+                cpmm_waterfall = _unknown_waterfall(pool_type)
 
             # 7. Analyze launch cohort
             launch_cohort = await analyze_launch_cohort(classified, mint)

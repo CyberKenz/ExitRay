@@ -35,6 +35,34 @@ def _strip_network_prefix(value: str, network: str = "solana") -> str:
     return value.removeprefix(f"{network}_")
 
 
+def _int_or_none(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(Decimal(str(value)))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+# Only unambiguous DEX product ids map to a pool type; everything else
+# stays unknown (None) instead of being guessed. Fee is read from the
+# payload when present (verified GT fixtures carry no fee field -> None).
+_DEX_POOL_TYPE_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("uniswap-v3", "clmm"),
+    ("orca-whirlpool", "clmm"),
+    ("meteora-dlmm", "dlmm"),
+)
+
+
+def _pool_type_from_dex(dex: str | None) -> str | None:
+    if not dex:
+        return None
+    for prefix, pool_type in _DEX_POOL_TYPE_PREFIXES:
+        if dex.startswith(prefix):
+            return pool_type
+    return None
+
+
 def parse_pools(
     payload: dict[str, Any], chain: str = "solana", network: str = "solana"
 ) -> list[PoolInfo]:
@@ -60,6 +88,8 @@ def parse_pools(
                 price_usd=_decimal_or_none(attrs.get("base_token_price_usd")),
                 created_at=attrs.get("pool_created_at"),
                 chain=chain,
+                fee_bps=_int_or_none(attrs.get("fee_bps", attrs.get("fee"))),
+                pool_type=_pool_type_from_dex(dex),
             )
         )
     pools.sort(key=lambda p: p.reserve_usd or Decimal(0), reverse=True)

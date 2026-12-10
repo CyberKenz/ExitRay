@@ -15,6 +15,9 @@ class PoolInfo:
     price_usd: Decimal | None = None
     created_at: str | None = None
     chain: str = "solana"
+    # None = unknown (provider did not report it); never guessed upstream.
+    fee_bps: int | None = None
+    pool_type: str | None = None  # "cpmm" | "clmm" | "dlmm" | "bonding_curve"
 
 
 class PoolProvider(Protocol):
