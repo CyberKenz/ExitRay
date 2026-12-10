@@ -140,7 +140,7 @@ export function MetricsTicker({ lang }: Props) {
   );
 
   return (
-    <section className="ticker" aria-label={copy.ariaLabel}>
+    <section className="ticker">
       <div
         className="ticker-viewport"
         ref={viewportRef}

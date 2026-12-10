@@ -125,7 +125,6 @@ export function NavPill({ lang, onLangChange, hidden = false }: Props) {
             type="button"
             className="lang-toggle-btn"
             aria-pressed={lang === "en"}
-            aria-label={copy.langOptionEn}
             onClick={() => onLangChange("en")}
           >
             EN
@@ -134,7 +133,6 @@ export function NavPill({ lang, onLangChange, hidden = false }: Props) {
             type="button"
             className="lang-toggle-btn"
             aria-pressed={lang === "id"}
-            aria-label={copy.langOptionId}
             onClick={() => onLangChange("id")}
           >
             ID

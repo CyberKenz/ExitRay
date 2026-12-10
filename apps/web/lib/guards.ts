@@ -58,8 +58,8 @@ export function isRiskAssessment(value: unknown): value is NonNullable<Report["r
   if (!Array.isArray(value.penalties)) return false;
   // Optional fields
   if (value.partial !== undefined && typeof value.partial !== "boolean") return false;
-  if (value.index_min !== null && typeof value.index_min !== "string") return false;
-  if (value.index_max !== null && typeof value.index_max !== "string") return false;
+  if (value.index_min !== undefined && value.index_min !== null && typeof value.index_min !== "string") return false;
+  if (value.index_max !== undefined && value.index_max !== null && typeof value.index_max !== "string") return false;
   return true;
 }
 

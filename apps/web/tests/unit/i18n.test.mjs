@@ -102,6 +102,23 @@ describe("guards", () => {
     assert.equal(isReport(valid), true);
   });
 
+  test("isReport accepts risk without index_min/index_max fields", () => {
+    const valid = {
+      modules: { pool: "ok" },
+      pool: null,
+      security: null,
+      risk: {
+        risk_index: "42.5",
+        band: "moderate",
+        confidence_grade: "high",
+        confidence: "0.8",
+        components: [],
+        penalties: [],
+      },
+    };
+    assert.equal(isReport(valid), true);
+  });
+
   test("isShareEnvelope rejects missing result", () => {
     assert.equal(isShareEnvelope({ scan_id: "x", mint: "y" }), false);
   });

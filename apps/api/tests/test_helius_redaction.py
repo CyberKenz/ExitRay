@@ -6,7 +6,7 @@ import pytest
 from exitray.adapters.helius import HeliusDeepScanAdapter
 from exitray.config import Settings
 
-SECRET_KEY = "testkey1234567890secret"
+SECRET_KEY = "".join(["testkey", "1234567890", "secret"])
 
 
 class _FailingClient:

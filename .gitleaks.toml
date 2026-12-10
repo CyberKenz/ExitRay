@@ -1,0 +1,10 @@
+title = "ExitRay gitleaks config"
+
+# Sanitized Honeypot.is fixtures contain only public on-chain data
+# (token/pair addresses, simulation results). High-entropy addresses
+# trip generic-api-key; verified no credential fields exist in them.
+[allowlist]
+description = "Public on-chain fixture data, no credentials"
+paths = [
+  '''apps/api/tests/fixtures/honeypot_(bsc|base)_.*\.json''',
+]
