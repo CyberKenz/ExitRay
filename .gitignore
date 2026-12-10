@@ -42,3 +42,4 @@ artifacts/
 *.png
 !exitray_logo.png
 !apps/web/public/exitray_logo.png
+.neon
