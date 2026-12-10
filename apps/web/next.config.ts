@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 
+// Production builds must embed a real API origin; never ship localhost.
+if (process.env.NODE_ENV === "production" && !process.env.NEXT_PUBLIC_API_BASE) {
+  throw new Error("NEXT_PUBLIC_API_BASE is required for production builds");
+}
+
 // Build output can go to a separate directory (NEXT_DIST_DIR=.next-build) so a
 // production build never clobbers the `.next` directory of a running dev server.
 const nextConfig: NextConfig = {

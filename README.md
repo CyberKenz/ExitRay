@@ -54,6 +54,38 @@ cd apps/web && npm run typecheck && npm run build && npm test && npm run a11y
 
 Deploy produksi mengikuti [docs/deployment.md](docs/deployment.md).
 
+## Deployment (free tier, launch-hardening 2026-12-10)
+
+Stack: Neon Postgres (free, `sslmode=require`) + Render free Web Service
+(`render.yaml`, Docker, health `/v1/health`) + frontend Vercel Hobby
+(root `apps/web`) atau Cloudflare/Netlify bila dipakai komersial.
+CI: `.github/workflows/ci.yml` (gate) lalu `.github/workflows/deploy.yml`
+memicu Render deploy hook; frontend lewat integrasi Git Vercel.
+
+Langkah manual (akun dan secret hanya di dashboard platform, tidak pernah di repo/chat):
+1. Buat repo GitHub dari repo ini, push branch `main`.
+2. Neon: buat project + database, ambil connection string. Jalankan bootstrap
+   idempoten: `SCHEMA_SQL` di `worker/snapshot_writer.py` lalu
+   `worker/migrations/002_*.sql`, `003_*.sql`, `004_*.sql` (urutan nomor).
+3. Render: buat service dari `render.yaml`, isi env `DATABASE_URL`,
+   `HELIUS_API_KEY`, `DEVICE_SECRET`, `CORS_ORIGINS`, `EXITRAY_PUBLIC_WEB_URL`.
+   Simpan deploy hook URL sebagai GitHub secret `RENDER_DEPLOY_HOOK`.
+4. Frontend: import repo, root directory `apps/web`, set
+   `NEXT_PUBLIC_API_BASE` ke URL backend HTTPS. Build produksi gagal bila
+   variabel ini kosong.
+5. Perbarui `CORS_ORIGINS` backend dengan URL frontend final, redeploy backend.
+
+Batasan free tier yang diterima untuk MVP:
+- Render free tidur setelah idle; bangun memakan waktu cold start.
+- State in-memory (quota, rate limit, scan state, cache) hilang saat
+  restart/redeploy. Share links tetap hidup karena `result` tersimpan di DB.
+- Worker snapshot/drift tidak berjalan di Render free (tidak ada background
+  worker). Konsekuensinya komponen drift berstatus unavailable sampai
+  scheduler terjadwal ditambahkan; API tetap berfungsi penuh untuk scan.
+- Budget provider gratis (Helius, GeckoTerminal) dijaga quota counter,
+  cache TTL, dan circuit breaker yang sudah ada di kode.
+- Rollback: redeploy commit sebelumnya dari dashboard Render/Vercel.
+
 ## Keputusan Kunci (Q1–Q14)
 
 UI Inggris dan Indonesia (EN/ID) via `lib/i18n.ts`; watchlist anonim maks 3 token/device; cap deep scan 15/hari global; band risiko + confidence; holder count `UNKNOWN` di MVP; pool kanonis = likuiditas terbesar; CLMM/DLMM = lower-bound berlabel; repo privat; hosting Oracle Always Free VM primer + Render fallback; tanpa analitik; launch quality-gate. Detail: [docs/decisions.md](docs/decisions.md).

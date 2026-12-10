@@ -1,0 +1,19 @@
+name: Deploy
+
+# Runs only after the CI workflow succeeds on main.
+# Frontend deploys via Vercel Git integration on push to main.
+# Rollback: redeploy the previous commit (Render dashboard redeploy /
+# Vercel instant rollback to the previous deployment).
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+jobs:
+  deploy-backend:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy hook
+        run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK }}"

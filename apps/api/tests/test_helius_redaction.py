@@ -6,7 +6,7 @@ import pytest
 from exitray.adapters.helius import HeliusDeepScanAdapter
 from exitray.config import Settings
 
-SECRET_KEY = "".join(["testkey", "1234567890", "secret"])
+SECRET_KEY = "".join(["testkey", "1234567890", "secret"])  # noqa: FLY002 - dummy value, avoid literal secret pattern
 
 
 class _FailingClient:

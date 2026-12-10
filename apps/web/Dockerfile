@@ -11,7 +11,8 @@ FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 # NEXT_PUBLIC_* is inlined into the client bundle at build time.
-ARG NEXT_PUBLIC_API_BASE=http://localhost:8001
+# No default: production build fails fast when the arg is missing.
+ARG NEXT_PUBLIC_API_BASE
 ENV NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_API_BASE=$NEXT_PUBLIC_API_BASE
 RUN npm run build
 
