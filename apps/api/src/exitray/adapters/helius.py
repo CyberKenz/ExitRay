@@ -164,7 +164,7 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         try:
             from urllib.parse import urlparse
             return urlparse(url).netloc
-        except Exception:
+        except (ValueError, TypeError):
             return url
 
     async def _rpc(self, method: str, params: list[Any]) -> Any:

@@ -13,8 +13,8 @@ from exitray.domain.amm import simulate_cpmm_waterfall
 from exitray.domain.cohort import analyze_launch_cohort
 from exitray.domain.concentration import calculate_concentration
 from exitray.ports.deep import (
-    CPMMWaterfall,
     ConcentrationMetrics,
+    CPMMWaterfall,
     DeepScanResult,
     LaunchCohort,
 )
