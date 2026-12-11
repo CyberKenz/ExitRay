@@ -71,7 +71,7 @@ except Exception as exc:  # noqa: BLE001 - boot degraded, never crash silently
     logger.error("chain registry unavailable (%s); starting with no chains", exc)
     CHAINS = {}
 
-app = FastAPI(title="ExitRay API", version=__version__)
+app = FastAPI(title="ExitRay API", version=__version__, redirect_slashes=False)
 
 # Global per-IP token bucket. In-process MVP control: it is bypassed by
 # multi-worker deployments, so Redis-backed limiting is still required before
@@ -171,6 +171,35 @@ async def security_headers(request: Request, call_next: Any) -> Any:
     return response
 
 
+@app.middleware("http")
+async def request_logging(request: Request, call_next: Any) -> Any:
+    """Log method, path, status, duration_ms, request_id for observability."""
+    request_id = getattr(request.state, "request_id", "-")
+    start = monotonic()
+    try:
+        response = await call_next(request)
+        duration_ms = int((monotonic() - start) * 1000)
+        logger.info(
+            "%s %s %d %dms rid=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+            request_id,
+        )
+        return response
+    except Exception:
+        duration_ms = int((monotonic() - start) * 1000)
+        logger.exception(
+            "%s %s 500 %dms rid=%s",
+            request.method,
+            request.url.path,
+            duration_ms,
+            request_id,
+        )
+        raise
+
+
 app.add_middleware(
     CORSMiddleware,
     # Restricted by default; production origins come from the environment.
@@ -216,6 +245,7 @@ class ScanStatus(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
+    PARTIAL = "partial"
     FAILED = "failed"
     TIMEOUT = "timeout"
 
@@ -257,6 +287,7 @@ class ScanState:
         stage: str | None = None,
         result: dict[str, Any] | None = None,
         error: str | None = None,
+        error_code: str | None = None,
     ) -> None:
         async with self._lock:
             if scan_id in self._scans:
@@ -270,6 +301,8 @@ class ScanState:
                     self._scans[scan_id]["result"] = result
                 if error:
                     self._scans[scan_id]["error"] = error
+                if error_code:
+                    self._scans[scan_id]["error_code"] = error_code
 
     async def get(self, scan_id: str) -> dict[str, Any] | None:
         async with self._lock:
@@ -919,7 +952,9 @@ def _timeout_payload(mint: str) -> dict[str, object]:
 
 
 async def _run_deep_scan(scan_id: str, mint: str, device_id: str) -> None:
-    """Hard-bounded wrapper: every scan ends within DEEP_SCAN_TIMEOUT_S."""
+    """Hard-bounded wrapper: every scan ends within DEEP_SCAN_TIMEOUT_S.
+    try/finally guarantees a terminal status is always written.
+    """
     try:
         await asyncio.wait_for(
             _deep_scan_pipeline(scan_id, mint, device_id),
@@ -936,6 +971,19 @@ async def _run_deep_scan(scan_id: str, mint: str, device_id: str) -> None:
             stage="timeout",
             result=_timeout_payload(mint),
             error=f"Scan timed out after {DEEP_SCAN_TIMEOUT_S:.0f}s; partial data only",
+            error_code="TIMEOUT",
+        )
+    except Exception:
+        # _deep_scan_pipeline already handles exceptions and writes terminal status,
+        # but this is a safety net for any unexpected escape.
+        logger.exception("deep scan wrapper failed scan_id=%s", scan_id)
+        await scan_state.update(
+            scan_id,
+            status=ScanStatus.FAILED,
+            progress=100,
+            stage="error",
+            error="Internal error",
+            error_code="INTERNAL",
         )
 
 
@@ -981,33 +1029,42 @@ async def _deep_scan_pipeline(scan_id: str, mint: str, device_id: str) -> None:
         )
 
         # Build response payload
+        modules = {
+            "pool": "ok" if top_pool else "unknown",
+            "security": "ok" if security_result else "unknown",
+            "holders": "ok" if result.holders else "unknown",
+            "concentration": "ok" if result.holders else "unknown",
+            "amm": "ok" if result.cpmm_waterfall.points else "unknown",
+            "cohort": "ok" if result.launch_cohort.wallets else "unknown",
+        }
+
         payload = {
             "meta": {
                 "mint": result.mint,
                 "generated_at": result.generated_at,
                 "depth": "deep",
+                "partial": result.partial,
             },
-            "modules": {
-                "pool": "ok" if top_pool else "unknown",
-                "security": "ok" if security_result else "unknown",
-                "holders": "ok",
-                "concentration": "ok",
-                "amm": "ok",
-                "cohort": "ok",
-            },
+            "modules": modules,
             "holders": [_holder_payload(h) for h in result.holders],
             "concentration": _concentration_payload(result.concentration),
             "amm_waterfall": _cpmm_payload(result.cpmm_waterfall),
             "launch_cohort": _cohort_payload(result.launch_cohort),
             "risk": _risk_payload(risk),
         }
+        if result.warning:
+            payload["warning"] = result.warning
+
+        final_status = ScanStatus.PARTIAL if result.partial else ScanStatus.COMPLETED
+        error_code = "RPC_UNAVAILABLE" if result.partial else None
 
         await scan_state.update(
             scan_id,
-            status=ScanStatus.COMPLETED,
+            status=final_status,
             progress=100,
-            stage="completed",
+            stage="completed" if not result.partial else "partial",
             result=payload,
+            error_code=error_code,
         )
 
     except QuotaExceededError as exc:
@@ -1015,12 +1072,14 @@ async def _deep_scan_pipeline(scan_id: str, mint: str, device_id: str) -> None:
             scan_id,
             status=ScanStatus.FAILED,
             error=str(exc),
+            error_code="QUOTA_EXCEEDED",
         )
     except DeepScanError as exc:
         await scan_state.update(
             scan_id,
             status=ScanStatus.FAILED,
             error=str(exc),
+            error_code="DEEP_SCAN_ERROR",
         )
     except Exception:  # boundary: mark scan failed, never 500/leak internals
         logging.getLogger(__name__).exception("deep scan failed scan_id=%s", scan_id)
@@ -1028,6 +1087,7 @@ async def _deep_scan_pipeline(scan_id: str, mint: str, device_id: str) -> None:
             scan_id,
             status=ScanStatus.FAILED,
             error="Internal error",
+            error_code="INTERNAL",
         )
 
 
@@ -1050,6 +1110,8 @@ async def get_scan(scan_id: str) -> dict[str, object] | JSONResponse:
         response["result"] = scan["result"]
     if scan["error"]:
         response["error"] = scan["error"]
+    if scan.get("error_code"):
+        response["error_code"] = scan["error_code"]
     return response
 
 
@@ -1072,9 +1134,11 @@ async def stream_scan(scan_id: str) -> StreamingResponse | JSONResponse:
                 yield f"event: progress\ndata: {{\"progress\": {current['progress']}, \"stage\": \"{current['stage']}\"}}\n\n"
                 last_progress = current["progress"]
 
-            if current["status"] in (ScanStatus.COMPLETED, ScanStatus.FAILED, ScanStatus.TIMEOUT):
+            if current["status"] in (ScanStatus.COMPLETED, ScanStatus.PARTIAL, ScanStatus.FAILED, ScanStatus.TIMEOUT):
                 if current["status"] == ScanStatus.COMPLETED:
                     yield f"event: complete\ndata: {current['result']}\n\n"
+                elif current["status"] == ScanStatus.PARTIAL:
+                    yield f"event: partial\ndata: {current['result']}\n\n"
                 elif current["status"] == ScanStatus.TIMEOUT:
                     yield f"event: timeout\ndata: {current['result']}\n\n"
                 else:

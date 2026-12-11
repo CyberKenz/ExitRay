@@ -25,8 +25,20 @@ const LANG_STORAGE_KEY = "exitray.lang";
 // Retry with growing delay until the total deadline (~3 min) covers the wake.
 const TOTAL_TIMEOUT_MS = 180000;
 const RETRY_DELAYS_MS = [5000, 10000, 15000, 20000, 25000];
+// Deep scan polling config
+const POLL_INTERVAL_MS = 1500;
+const POLL_MAX_ATTEMPTS = 40; // ~60s max
+const POLL_MAX_FAILURES = 3;
 
-type Phase = "idle" | "loading" | "error" | "ready";
+type Phase = "idle" | "loading" | "deep_scanning" | "error" | "ready" | "partial";
+
+interface DeepScanState {
+  scanId: string;
+  stage: string;
+  progress: number;
+  errorCode?: string;
+  warning?: string;
+}
 
 function readStoredLang(): Lang | null {
   try {
@@ -45,10 +57,12 @@ export default function Home() {
   const [report, setReport] = useState<Report | null>(null);
   const [status, setStatus] = useState<StatusState>({ kind: "idle" });
   const [navHidden, setNavHidden] = useState(false);
+  const [deepScan, setDeepScan] = useState<DeepScanState | null>(null);
   // Synchronous guard: two submits in the same tick must yield one request.
   const scanInFlight = useRef(false);
   const restoreFocusToStatus = useRef(false);
   const keepFocusOnRetry = useRef(false);
+  const pollAbortRef = useRef<AbortController | null>(null);
 
   const copy = pageCopy[lang];
 
@@ -104,11 +118,155 @@ export default function Home() {
     }
   }
 
+  // Cancel any in-flight deep scan poll on unmount or new scan
+  function cancelPoll() {
+    pollAbortRef.current?.abort();
+    pollAbortRef.current = null;
+  }
+
+  async function startDeepScan(target: string): Promise<string | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      const resp = await fetch(`${API_BASE}/v1/scans`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mint: target }),
+        signal: controller.signal,
+      });
+      const body = (await resp.json().catch(() => null)) as unknown;
+      if (!resp.ok) {
+        const problem = (body ?? {}) as Partial<ProblemDetails>;
+        throw { code: problem.code, detail: problem.detail ?? problem.title, status: resp.status };
+      }
+      if (!body || typeof body !== "object" || !("scan_id" in body)) {
+        throw { code: "UNEXPECTED", detail: "Invalid scan response", status: 500 };
+      }
+      return (body as { scan_id: string }).scan_id;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async function pollDeepScan(scanId: string): Promise<{
+    status: string;
+    progress: number;
+    stage: string;
+    result?: Report;
+    error?: string;
+    error_code?: string;
+    warning?: string;
+  } | null> {
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const resp = await fetch(`${API_BASE}/v1/scans/${encodeURIComponent(scanId)}`, {
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        return null;
+      }
+      return (await resp.json()) as {
+        status: string;
+        progress: number;
+        stage: string;
+        result?: Report;
+        error?: string;
+        error_code?: string;
+        warning?: string;
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+      pollAbortRef.current = null;
+    }
+  }
+
+  async function runDeepScanPoll(scanId: string) {
+    let failures = 0;
+    for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
+      if (pollAbortRef.current?.signal.aborted) return;
+      const data = await pollDeepScan(scanId);
+      if (!data) {
+        failures++;
+        if (failures >= POLL_MAX_FAILURES) {
+          setError({
+            code: "DEEP_SCAN_ERROR",
+            fallback: "unexpected",
+            detail: "Polling failed repeatedly",
+          });
+          setPhase("error");
+          setStatus({ kind: "failed", code: "DEEP_SCAN_ERROR" });
+          return;
+        }
+        await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+        continue;
+      }
+      failures = 0;
+      setDeepScan({
+        scanId,
+        stage: data.stage,
+        progress: data.progress,
+        errorCode: data.error_code,
+        warning: data.warning,
+      });
+      setStatus({
+        kind: "deep_scanning",
+        mint: scanId,
+        stage: data.stage,
+        progress: data.progress,
+      });
+
+      if (data.status === "completed" || data.status === "partial") {
+        if (data.result) {
+          setReport(data.result);
+          setPhase(data.status === "partial" ? "partial" : "ready");
+          setStatus({
+            kind: data.status === "partial" ? "partial" : "ready",
+            code: data.error_code,
+            warning: data.warning,
+          });
+        } else if (data.error) {
+          setError({
+            code: data.error_code ?? "DEEP_SCAN_ERROR",
+            detail: data.error,
+            fallback: "unexpected",
+          });
+          setPhase("error");
+          setStatus({ kind: "failed", code: data.error_code });
+        }
+        return;
+      }
+      if (data.status === "failed" || data.status === "timeout") {
+        setError({
+          code: data.error_code ?? "DEEP_SCAN_ERROR",
+          detail: data.error ?? "Deep scan failed",
+          fallback: "unexpected",
+        });
+        setPhase("error");
+        setStatus({ kind: "failed", code: data.error_code });
+        return;
+      }
+      await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+    }
+    // Max attempts reached
+    setError({
+      code: "TIMEOUT",
+      fallback: "unexpected",
+      detail: "Deep scan timed out",
+    });
+    setPhase("error");
+    setStatus({ kind: "failed", code: "TIMEOUT" });
+  }
+
   async function scan(event?: FormEvent, attempt = 0) {
     event?.preventDefault();
     const target = mint.trim();
     if (!target || scanInFlight.current) return;
     scanInFlight.current = true;
+    cancelPoll();
 
     // Restore keyboard focus on completion only if the user was inside the
     // form when the scan started (never steal focus from elsewhere).
@@ -122,6 +280,7 @@ export default function Home() {
     setPhase("loading");
     setError(null);
     setReport(null);
+    setDeepScan(null);
     setStatus({ kind: "scanning", mint: target });
 
     const startTime = Date.now();
@@ -130,7 +289,7 @@ export default function Home() {
     const attemptTimeoutMs = Math.min(120000, deadline - startTime);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), attemptTimeoutMs);
-    let outcome: "ready" | "error" = "error";
+    let outcome: "ready" | "error" | "deep_scan" = "error";
 
     try {
       const resp = await fetch(
@@ -174,10 +333,19 @@ export default function Home() {
         setStatus({ kind: "unexpected" });
         return;
       }
-      outcome = "ready";
+      // Light report succeeded - now start deep scan
+      outcome = "deep_scan";
       setReport(body);
       setPhase("ready");
       setStatus({ kind: "ready" });
+
+      // Start deep scan in background
+      const scanId = await startDeepScan(target);
+      if (scanId) {
+        setPhase("deep_scanning");
+        setStatus({ kind: "deep_scanning", mint: target, stage: "starting", progress: 0 });
+        await runDeepScanPoll(scanId);
+      }
     } catch (err) {
       const aborted =
         (err instanceof DOMException && err.name === "AbortError") ||
@@ -198,9 +366,22 @@ export default function Home() {
         setTimeout(() => void scan(undefined, attempt + 1), delay);
         return;
       }
-      setError({ fallback: "network" });
-      setPhase("error");
-      setStatus({ kind: "network" });
+      // Check if it's a structured error from deep scan start
+      if (err && typeof err === "object" && "code" in err) {
+        const e = err as { code?: string; detail?: string; status?: number };
+        setError({
+          code: e.code,
+          detail: e.detail,
+          fallback: "requestFailed",
+          httpStatus: e.status,
+        });
+        setPhase("error");
+        setStatus({ kind: "failed", code: e.code });
+      } else {
+        setError({ fallback: "network" });
+        setPhase("error");
+        setStatus({ kind: "network" });
+      }
     } finally {
       clearTimeout(timeout);
       scanInFlight.current = false;
@@ -210,7 +391,7 @@ export default function Home() {
         // On success, bring the risk card into view and focus it; on
         // error, return focus to the always-mounted status line.
         requestAnimationFrame(() => {
-          if (outcome === "ready") {
+          if (outcome === "ready" || outcome === "deep_scan") {
             const card = document.getElementById("card-risk");
             if (card) {
               const reduced = window.matchMedia(
@@ -261,7 +442,7 @@ export default function Home() {
               value={mint}
               onChange={setMint}
               onSubmit={scan}
-              loading={phase === "loading"}
+              loading={phase === "loading" || phase === "deep_scanning"}
               lang={lang}
             />
           </div>
@@ -288,6 +469,17 @@ export default function Home() {
 
         {phase === "loading" ? (
           <p className="scan-waking-hint">{copy.form.wakingHint}</p>
+        ) : null}
+
+        {phase === "deep_scanning" && deepScan ? (
+          <div className="deep-scan-progress" role="progressbar" aria-valuenow={deepScan.progress} aria-valuemin={0} aria-valuemax={100}>
+            <div className="progress-bar">
+              <div className="progress-fill" style={{ width: `${deepScan.progress}%` }} />
+            </div>
+            <p className="progress-label">
+              {copy.form.deepScanHint?.({ stage: deepScan.stage, progress: deepScan.progress }) ?? `Deep scan: ${deepScan.stage} (${deepScan.progress}%)`}
+            </p>
+          </div>
         ) : null}
 
         {phase === "idle" ? (
@@ -328,6 +520,16 @@ export default function Home() {
         {phase === "loading" ? <ReportSkeleton lang={lang} /> : null}
 
         {phase === "ready" && report ? <ReportCards report={report} lang={lang} /> : null}
+
+        {phase === "partial" && report ? (
+          <>
+            <div className="partial-banner" role="alert">
+              <span className="warning-icon" aria-hidden="true">⚠</span>
+              <span>{renderStatus(copy, status)}</span>
+            </div>
+            <ReportCards report={report} lang={lang} />
+          </>
+        ) : null}
       </main>
 
       <AboutSection lang={lang} />

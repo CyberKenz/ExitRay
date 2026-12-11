@@ -12,7 +12,7 @@ type TickerCopy = PageCopy["ticker"];
 
 type Props = {
   report: Report | null;
-  phase: "idle" | "loading" | "error" | "ready";
+  phase: "idle" | "loading" | "deep_scanning" | "error" | "ready" | "partial";
   mint: string;
   errorCode?: string;
   lang: string;

@@ -5,6 +5,9 @@ per-call timeout, retry at most twice per endpoint with exponential backoff,
 and fall back to public Solana RPC endpoints when Helius is missing, disabled
 (USE_PUBLIC_RPC=true), or failing. Any error bound for logs/exceptions is
 redacted so the API key can never leak.
+
+Circuit breaker: endpoints returning 403/429/timeout enter 60s cooldown.
+Endpoint list configurable via SOLANA_RPC_ENDPOINTS (comma-separated).
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import asyncio
 import base64
 import os
 import re
+import time
 from decimal import Decimal
 from typing import Any, Self
 
@@ -25,8 +29,8 @@ from exitray.ports.deep import (
     HolderInfo,
 )
 
-# Public fallbacks, tried in order after Helius (or alone when no key).
-PUBLIC_RPC_ENDPOINTS: tuple[str, ...] = (
+# Default public fallbacks, used when SOLANA_RPC_ENDPOINTS not set.
+DEFAULT_PUBLIC_ENDPOINTS: tuple[str, ...] = (
     "https://api.mainnet-beta.solana.com",
     "https://solana-rpc.publicnode.com",
     "https://rpc.ankr.com/solana",
@@ -38,9 +42,42 @@ RPC_CONNECT_TIMEOUT_S = 5.0
 RPC_ATTEMPTS_PER_ENDPOINT = 2
 RPC_BACKOFF_BASE_S = 0.25
 
+# Circuit breaker: cooldown after 403/429/timeout
+CB_COOLDOWN_S = 60.0
+CB_TRIGGER_CODES = {403, 429}
+CB_TRIGGER_EXCEPTIONS = (httpx.TimeoutException, httpx.ConnectError)
+
+# Total budget per RPC call (all endpoints combined)
+RPC_TOTAL_BUDGET_S = 12.0
+
 
 def _truthy(value: str | None) -> bool:
     return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_endpoints(env_value: str | None) -> list[str]:
+    """Parse comma-separated endpoint list from env, stripping whitespace."""
+    if not env_value:
+        return []
+    return [e.strip() for e in env_value.split(",") if e.strip()]
+
+
+class _CircuitBreaker:
+    """Simple per-endpoint circuit breaker with cooldown."""
+
+    def __init__(self, cooldown_s: float = CB_COOLDOWN_S) -> None:
+        self._cooldown_s = cooldown_s
+        self._open_until: dict[str, float] = {}
+
+    def is_open(self, endpoint: str) -> bool:
+        until = self._open_until.get(endpoint, 0.0)
+        return time.monotonic() < until
+
+    def trip(self, endpoint: str) -> None:
+        self._open_until[endpoint] = time.monotonic() + self._cooldown_s
+
+    def record_success(self, endpoint: str) -> None:
+        self._open_until.pop(endpoint, None)
 
 
 class HeliusDeepScanAdapter(DeepScanProvider):
@@ -53,11 +90,11 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         )
         self._own_client = client is None
         self._endpoints = self._build_endpoints()
-        # First endpoint doubles as the redaction marker for error messages.
-        self._base_url = self._endpoints[0]
+        self._base_url = self._endpoints[0] if self._endpoints else ""
+        self._cb = _CircuitBreaker()
 
     def _build_endpoints(self) -> list[str]:
-        """Helius (if configured and enabled) → custom RPC → public fallbacks."""
+        """Helius (if configured and enabled) → custom RPC → env list → public fallbacks."""
         use_public = _truthy(os.environ.get("USE_PUBLIC_RPC"))
         endpoints: list[str] = []
         key = self._settings.helius_api_key
@@ -66,7 +103,12 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         custom = os.environ.get("SOLANA_RPC_URL", "").strip()
         if custom:
             endpoints.append(custom)
-        endpoints.extend(PUBLIC_RPC_ENDPOINTS)
+        # SOLANA_RPC_ENDPOINTS takes priority over defaults
+        env_eps = _parse_endpoints(os.environ.get("SOLANA_RPC_ENDPOINTS"))
+        if env_eps:
+            endpoints.extend(env_eps)
+        else:
+            endpoints.extend(DEFAULT_PUBLIC_ENDPOINTS)
         # Deduplicate while keeping priority order.
         seen: set[str] = set()
         ordered: list[str] = []
@@ -74,7 +116,7 @@ class HeliusDeepScanAdapter(DeepScanProvider):
             if endpoint not in seen:
                 seen.add(endpoint)
                 ordered.append(endpoint)
-        return ordered or list(PUBLIC_RPC_ENDPOINTS)
+        return ordered or list(DEFAULT_PUBLIC_ENDPOINTS)
 
     async def __aenter__(self) -> Self:
         return self
@@ -90,25 +132,65 @@ class HeliusDeepScanAdapter(DeepScanProvider):
             text = text.replace(key, "***")
         return re.sub(r"(https?://[^\s\"']+)\?[^\s\"']*", r"\1?***", text)
 
+    def _host(self, url: str) -> str:
+        """Extract host for logging (no key, no path)."""
+        try:
+            from urllib.parse import urlparse
+            return urlparse(url).netloc
+        except Exception:
+            return url
+
     async def _rpc(self, method: str, params: list[Any]) -> Any:
         payload = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-        last_exc: Exception | None = None
+        errors: list[dict[str, Any]] = []
+        start_total = time.monotonic()
+
         for endpoint in self._endpoints:
+            # Respect total budget
+            if time.monotonic() - start_total >= RPC_TOTAL_BUDGET_S:
+                errors.append({"host": self._host(endpoint), "error": "total_budget_exceeded"})
+                break
+
+            if self._cb.is_open(endpoint):
+                errors.append({"host": self._host(endpoint), "error": "circuit_open"})
+                continue
+
             for attempt in range(RPC_ATTEMPTS_PER_ENDPOINT):
+                # Respect total budget per attempt
+                if time.monotonic() - start_total >= RPC_TOTAL_BUDGET_S:
+                    errors.append({"host": self._host(endpoint), "error": "total_budget_exceeded"})
+                    break
+
+                t0 = time.monotonic()
                 try:
                     resp = await self._client.post(endpoint, json=payload)
+                    latency_ms = int((time.monotonic() - t0) * 1000)
                     resp.raise_for_status()
                     data = resp.json()
                     if "error" in data:
-                        raise httpx.HTTPError(f"RPC error: {data['error']}")
+                        err = data["error"]
+                        code = err.get("code") if isinstance(err, dict) else None
+                        errors.append({"host": self._host(endpoint), "status": resp.status_code, "latency_ms": latency_ms, "rpc_code": code, "message": str(err)[:200]})
+                        # Trip breaker on 403/429
+                        if code in CB_TRIGGER_CODES:
+                            self._cb.trip(endpoint)
+                        raise httpx.HTTPError(f"RPC error: {err}")
+                    self._cb.record_success(endpoint)
                     return data["result"]
+                except CB_TRIGGER_EXCEPTIONS as exc:
+                    latency_ms = int((time.monotonic() - t0) * 1000)
+                    errors.append({"host": self._host(endpoint), "status": "timeout/connect", "latency_ms": latency_ms, "error": type(exc).__name__})
+                    self._cb.trip(endpoint)
                 except (httpx.HTTPError, ValueError) as exc:
-                    last_exc = exc
-                    if attempt + 1 < RPC_ATTEMPTS_PER_ENDPOINT:
-                        await asyncio.sleep(RPC_BACKOFF_BASE_S * (2**attempt))
-        # Redacted detail + primary endpoint guarantees the key never leaks
-        # and the failing source is identifiable.
-        detail = self._redacted(str(last_exc or "RPC unavailable"))
+                    latency_ms = int((time.monotonic() - t0) * 1000)
+                    status = getattr(exc, "response", None)
+                    status_code = status.status_code if status is not None else "error"
+                    errors.append({"host": self._host(endpoint), "status": status_code, "latency_ms": latency_ms, "error": str(exc)[:200]})
+                if attempt + 1 < RPC_ATTEMPTS_PER_ENDPOINT:
+                    await asyncio.sleep(RPC_BACKOFF_BASE_S * (2**attempt))
+
+        # All endpoints exhausted — aggregate error with full detail
+        detail = self._redacted(str(errors))
         raise httpx.HTTPError(
             f"RPC unavailable after {len(self._endpoints)} endpoint(s): {detail} "
             f"(primary={self._redacted(self._base_url)})"

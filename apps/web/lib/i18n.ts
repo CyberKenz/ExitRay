@@ -7,7 +7,9 @@ import type { Lang } from "@/lib/lang";
 export type StatusState =
   | { kind: "idle" }
   | { kind: "scanning"; mint: string }
+  | { kind: "deep_scanning"; mint: string; stage: string; progress: number }
   | { kind: "ready" }
+  | { kind: "partial"; code?: string; warning?: string }
   | { kind: "failed"; code?: string }
   | { kind: "unexpected" }
   | { kind: "network" };
@@ -49,6 +51,7 @@ export type PageCopy = {
     submit: string;
     submitting: string;
     wakingHint: string;
+    deepScanHint: (args: { stage: string; progress: number }) => string;
   };
   ticker: {
     ariaLabel: string;
@@ -103,7 +106,9 @@ export type PageCopy = {
   status: {
     idle: string;
     scanning: (mint: string) => string;
+    deep_scanning: (mint: string, stage: string, progress: number) => string;
     ready: string;
+    partial: (code?: string, warning?: string) => string;
     failed: (code?: string) => string;
     unexpected: string;
     network: string;
@@ -137,6 +142,11 @@ export type PageCopy = {
     chainUnsupported: string;
     rateLimited: string;
     deviceRequired: string;
+    rpcUnavailable: string;
+    quotaExceeded: string;
+    deepScanError: string;
+    timeout: string;
+    internal: string;
   };
   footer: {
     disclaimerLabel: string;
@@ -183,6 +193,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       submit: "Scan",
       submitting: "Scanning…",
       wakingHint: "First scan can take up to two minutes while the free backend wakes up. Please wait.",
+      deepScanHint: ({ stage, progress }) => `Deep scan: ${stage} (${progress}%)`,
     },
     ticker: {
       ariaLabel: "Metrics ticker",
@@ -238,7 +249,13 @@ export const pageCopy: Record<Lang, PageCopy> = {
       idle: "Idle: paste a contract address to scan.",
       scanning: (mint) =>
         `Scanning ${mint.slice(0, 8)}…: fetching pool and security modules.`,
+      deep_scanning: (mint, stage, progress) =>
+        `Deep scanning ${mint.slice(0, 8)}…: ${stage} (${progress}%)`,
       ready: "Report ready: snapshot below. Verify on the block explorer before acting.",
+      partial: (code, warning) =>
+        warning
+          ? `Partial report: ${warning}`
+          : `Partial report${code ? `: ${code}` : ""}`,
       failed: (code) => (code ? `Scan failed: ${code}` : "Scan failed."),
       unexpected: "Scan failed: unexpected response.",
       network: "Scan failed: network error.",
@@ -298,6 +315,11 @@ export const pageCopy: Record<Lang, PageCopy> = {
       chainUnsupported: "This chain is not supported yet. Try Solana, Base, or BNB Chain.",
       rateLimited: "Too many requests. Wait a moment and try again.",
       deviceRequired: "Device identifier required. Reload the page and try again.",
+      rpcUnavailable: "Holder data unavailable: all RPC endpoints failed. Pool and security data shown; holder analysis skipped.",
+      quotaExceeded: "Deep scan quota exceeded. Wait for reset or try a light report.",
+      deepScanError: "Deep scan failed. Pool and security data shown; holder analysis skipped.",
+      timeout: "Deep scan timed out. Partial data shown.",
+      internal: "Internal server error. Try again shortly.",
     },
     footer: {
       sourcesLabel: "Data sources",
@@ -345,6 +367,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       submit: "Pindai",
       submitting: "Memindai…",
       wakingHint: "Scan pertama bisa menunggu hingga dua menit saat backend gratis bangun. Mohon tunggu.",
+      deepScanHint: ({ stage, progress }) => `Deep scan: ${stage} (${progress}%)`,
     },
     ticker: {
       ariaLabel: "Ticker metrik",
@@ -401,7 +424,13 @@ export const pageCopy: Record<Lang, PageCopy> = {
       idle: "Menunggu: tempel alamat kontrak untuk memindai.",
       scanning: (mint) =>
         `Memindai ${mint.slice(0, 8)}…: mengambil modul pool dan keamanan.`,
+      deep_scanning: (mint, stage, progress) =>
+        `Deep scan ${mint.slice(0, 8)}…: ${stage} (${progress}%)`,
       ready: "Laporan siap: cuplikan di bawah. Verifikasi di block explorer sebelum bertindak.",
+      partial: (code, warning) =>
+        warning
+          ? `Laporan parsial: ${warning}`
+          : `Laporan parsial${code ? `: ${code}` : ""}`,
       failed: (code) => (code ? `Pemindaian gagal: ${code}` : "Pemindaian gagal."),
       unexpected: "Pemindaian gagal: respons tidak terduga.",
       network: "Pemindaian gagal: kesalahan jaringan.",
@@ -461,6 +490,11 @@ export const pageCopy: Record<Lang, PageCopy> = {
       chainUnsupported: "Chain ini belum didukung. Coba Solana, Base, atau BNB Chain.",
       rateLimited: "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.",
       deviceRequired: "Identitas perangkat diperlukan. Muat ulang halaman lalu coba lagi.",
+      rpcUnavailable: "Data pemegang tidak tersedia: semua endpoint RPC gagal. Data pool dan keamanan ditampilkan; analisis pemegang dilewati.",
+      quotaExceeded: "Kuota deep scan habis. Tunggu reset atau coba laporan ringan.",
+      deepScanError: "Deep scan gagal. Data pool dan keamanan ditampilkan; analisis pemegang dilewati.",
+      timeout: "Deep scan timeout. Data parsial ditampilkan.",
+      internal: "Kesalahan server internal. Coba lagi sebentar.",
     },
     footer: {
       sourcesLabel: "Sumber data",
@@ -490,8 +524,12 @@ export function renderStatus(copy: PageCopy, state: StatusState): string {
   switch (state.kind) {
     case "scanning":
       return copy.status.scanning(state.mint);
+    case "deep_scanning":
+      return copy.status.deep_scanning(state.mint, state.stage, state.progress);
     case "failed":
       return copy.status.failed(state.code);
+    case "partial":
+      return copy.status.partial(state.code, state.warning);
     default:
       return copy.status[state.kind];
   }
@@ -508,6 +546,11 @@ export function renderErrorMessage(copy: PageCopy, error: ScanError): string {
   if (error.code === "CHAIN_UNSUPPORTED") return copy.error.chainUnsupported;
   if (error.code === "RATE_LIMITED") return copy.error.rateLimited;
   if (error.code === "DEVICE_REQUIRED") return copy.error.deviceRequired;
+  if (error.code === "RPC_UNAVAILABLE") return copy.error.rpcUnavailable;
+  if (error.code === "QUOTA_EXCEEDED") return copy.error.quotaExceeded;
+  if (error.code === "DEEP_SCAN_ERROR") return copy.error.deepScanError;
+  if (error.code === "TIMEOUT") return copy.error.timeout;
+  if (error.code === "INTERNAL") return copy.error.internal;
   if (error.code === "SHARE_NOT_FOUND") return copy.share.unexpected;
   if (error.code === "INVALID_MINT") return copy.share.invalidMint;
   if (error.code === "SCAN_NOT_COMPLETED") return copy.share.unexpected;

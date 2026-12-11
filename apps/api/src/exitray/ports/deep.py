@@ -111,6 +111,8 @@ class DeepScanResult:
     launch_cohort: LaunchCohort
     generated_at: str
     depth: str = "deep"
+    partial: bool = False
+    warning: str | None = None
 
 
 class DeepScanProvider(Protocol):
