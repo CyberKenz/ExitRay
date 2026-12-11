@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { pageCopy, type PageCopy } from "@/lib/i18n";
 import type { Report } from "./report-types";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 const SPEED_PX_PER_SEC = 40;
 
 type Tone = "" | "ok" | "risk" | "unknown" | "violet" | "cyan";

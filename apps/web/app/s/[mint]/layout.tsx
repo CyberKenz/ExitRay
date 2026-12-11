@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { isShareEnvelope } from "@/lib/guards";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
 export async function generateMetadata({
   params,

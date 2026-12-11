@@ -18,7 +18,7 @@ import {
 } from "@/lib/i18n";
 import { isReport } from "@/lib/guards";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 const LANG_STORAGE_KEY = "exitray.lang";
 const DEVICE_STORAGE_KEY = "exitray.deviceId";
 // Absolute scan budget: first result <=3s, complete <=15s, hard stop 25s.
