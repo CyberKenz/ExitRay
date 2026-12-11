@@ -100,12 +100,18 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         self._semaphore = asyncio.Semaphore(RPC_MAX_CONCURRENCY)
 
     def _build_endpoints(self) -> list[str]:
-        """Helius (if configured and enabled) → custom RPC → env list → public fallbacks."""
+        """Helius → Alchemy → Ankr → custom → env list → public fallbacks."""
         use_public = _truthy(os.environ.get("USE_PUBLIC_RPC"))
         endpoints: list[str] = []
-        key = (self._settings.helius_api_key or "").strip()
-        if key and not use_public:
-            endpoints.append(f"https://mainnet.helius-rpc.com/?api-key={key}")
+        # Helius (primary paid provider)
+        helius_key = (self._settings.helius_api_key or "").strip()
+        if helius_key and not use_public:
+            endpoints.append(f"https://mainnet.helius-rpc.com/?api-key={helius_key}")
+        # Alchemy (secondary paid provider)
+        alchemy_key = (self._settings.alchemy_api_key or "").strip()
+        if alchemy_key and not use_public:
+            endpoints.append(f"https://solana-mainnet.g.alchemy.com/v2/{alchemy_key}")
+        # Custom RPC URL
         custom = os.environ.get("SOLANA_RPC_URL", "").strip()
         if custom:
             endpoints.append(custom)
@@ -130,9 +136,10 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         if not hasattr(HeliusDeepScanAdapter, "_logged_endpoints"):
             HeliusDeepScanAdapter._logged_endpoints = True
             logging.getLogger(__name__).info(
-                "RPC endpoints configured: %s (helius=%s ankr=%s use_public=%s)",
+                "RPC endpoints configured: %s (helius=%s alchemy=%s ankr=%s use_public=%s)",
                 [self._host(e) for e in ordered],
-                bool(key),
+                bool(helius_key),
+                bool(alchemy_key),
                 bool(ankr_key),
                 use_public,
             )
@@ -147,9 +154,9 @@ class HeliusDeepScanAdapter(DeepScanProvider):
 
     def _redacted(self, text: str) -> str:
         """Strip the API key and URL query strings from logs/exceptions."""
-        key = self._settings.helius_api_key
-        if key:
-            text = text.replace(key, "***")
+        for key in (self._settings.helius_api_key, self._settings.alchemy_api_key):
+            if key:
+                text = text.replace(key, "***")
         return re.sub(r"(https?://[^\s\"']+)\?[^\s\"']*", r"\1?***", text)
 
     def _host(self, url: str) -> str:

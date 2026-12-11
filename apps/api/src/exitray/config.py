@@ -24,6 +24,7 @@ class Settings:
     trusted_proxy_count: int = 0
     # repr=False: secret must never appear in logs/reprs.
     helius_api_key: str = field(default="", repr=False)
+    alchemy_api_key: str = field(default="", repr=False)
     device_secret: str = field(default="", repr=False)
 
     @classmethod
@@ -41,6 +42,7 @@ class Settings:
             chains_path=os.environ.get("CHAINS_PATH", "config/chains.yaml"),
             trusted_proxy_count=int(os.environ.get("EXITRAY_TRUSTED_PROXY_COUNT", "0")),
             helius_api_key=os.environ.get("HELIUS_API_KEY", ""),
+            alchemy_api_key=os.environ.get("ALCHEMY_API_KEY", ""),
             device_secret=os.environ.get("DEVICE_SECRET", ""),
         )
 
