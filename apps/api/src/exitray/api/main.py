@@ -409,6 +409,17 @@ def _circuit_states() -> dict[str, str]:
     return states
 
 
+@app.get("/")
+def root_probe() -> dict[str, object]:
+    """Platform liveness probe.
+
+    SnapDeploy health-checks `/` by default; without this route the probe
+    gets 404 and the ECS task is killed as unhealthy before it can serve.
+    Read-only and secret-free.
+    """
+    return {"service": "exitray-api", "status": "ok", "version": __version__}
+
+
 @app.get("/health")
 @app.get("/healthz")
 def health_alias() -> dict[str, object]:

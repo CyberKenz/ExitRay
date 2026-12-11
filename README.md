@@ -63,13 +63,16 @@ dari GitHub setelah push ke `main`.
 
 ### Backend (SnapDeploy)
 
-Start command di dashboard **wajib sama** dengan CMD image (port container 3000):
+Start command di dashboard: **satu perintah sederhana tanpa tanda kutip/shell
+operator** (SnapDeploy menolak `"`, `&&`, `;`, `>`), port container 3000:
 
 ```sh
-sh -c "exec uvicorn exitray.api.main:app --host 0.0.0.0 --port ${PORT:-3000} --workers 1 --timeout-keep-alive 30"
+uvicorn exitray.api.main:app --host 0.0.0.0 --port 3000 --workers 1 --timeout-keep-alive 30
 ```
 
-- Port: `3000`; health check path: `/health` (alias `/v1/health`).
+- Port: `3000`; health check: path `/` (route liveness) atau `/health`.
+- Image CMD memakai bentuk `sh -c` internal dan membaca `${PORT:-3000}`; isi
+  Start Command dashboard dengan perintah di atas bila field itu wajib.
 - Env wajib: `DATABASE_URL` (Neon, `postgresql+asyncpg://…sslmode=require`),
   `DEVICE_SECRET`, `APP_ENV=production`, `PORT=3000`.
 - Env opsional: `HELIUS_API_KEY` (kosong → fallback RPC publik dengan timeout 8s),
