@@ -54,8 +54,22 @@ from exitray.ports.deep import (
 from exitray.ports.pool import PoolInfo, PoolProvider
 from exitray.ports.security import SecurityInfo, SecurityProvider
 
-settings = Settings.from_env()
-CHAINS: dict[str, ChainInfo] = load_chains(settings.chains_path)
+logger = logging.getLogger(__name__)
+
+# Startup boundary: a missing required env var or unreadable registry must not
+# crash-loop the container (SnapDeploy then reports "unhealthy"). Log one clear
+# line, keep /health at 200, and let dependent endpoints degrade (503/unknown).
+try:
+    settings = Settings.from_env()
+except ValueError as exc:
+    logger.error("invalid environment (starting degraded): %s", exc)
+    settings = Settings(app_env="production", database_url="")
+
+try:
+    CHAINS: dict[str, ChainInfo] = load_chains(settings.chains_path)
+except Exception as exc:  # noqa: BLE001 - boot degraded, never crash silently
+    logger.error("chain registry unavailable (%s); starting with no chains", exc)
+    CHAINS = {}
 
 app = FastAPI(title="ExitRay API", version=__version__)
 
@@ -167,7 +181,10 @@ app.add_middleware(
         for origin in os.environ.get(
             "CORS_ORIGINS",
             os.environ.get(
-                "EXITRAY_ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+                "EXITRAY_ALLOWED_ORIGINS",
+                # Production origin is safe to ship as a default: the API is
+                # read-only and never uses credentials/wildcards.
+                "http://localhost:3000,http://127.0.0.1:3000,https://exitray.vercel.app",
             ),
         ).split(",")
         if origin.strip()
@@ -200,6 +217,15 @@ class ScanStatus(str, Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+    TIMEOUT = "timeout"
+
+
+# Hard ceiling for one deep scan. Every scan ends as completed/failed/timeout
+# within this budget; the UI never polls forever.
+DEEP_SCAN_TIMEOUT_S = float(os.environ.get("DEEP_SCAN_TIMEOUT_S", "25"))
+# Reuse a recently completed scan for the same device+mint instead of paying
+# Helius credits again (results are valid for the report cache window).
+DEEP_SCAN_DEDUP_S = float(os.environ.get("DEEP_SCAN_DEDUP_S", "600"))
 
 
 class ScanState:
@@ -252,6 +278,30 @@ class ScanState:
     async def delete(self, scan_id: str) -> None:
         async with self._lock:
             self._scans.pop(scan_id, None)
+
+    async def find_recent(
+        self, mint: str, device_id: str, completed_ttl_s: float
+    ) -> str | None:
+        """Return an active or recently completed scan for this device+mint.
+
+        Deduplicates identical submissions so a double-click cannot spend
+        Helius quota twice (budget-aware, AGENTS.md).
+        """
+        now = datetime.now(UTC)
+        async with self._lock:
+            for scan in self._scans.values():
+                if scan["mint"] != mint or scan["device_id"] != device_id:
+                    continue
+                if scan["status"] in (ScanStatus.PENDING, ScanStatus.RUNNING):
+                    return str(scan["scan_id"])
+                if scan["status"] == ScanStatus.COMPLETED:
+                    try:
+                        age = (now - datetime.fromisoformat(scan["created_at"])).total_seconds()
+                    except ValueError:
+                        continue
+                    if age <= completed_ttl_s:
+                        return str(scan["scan_id"])
+        return None
 
 
 scan_state = ScanState()
@@ -495,8 +545,14 @@ def _resolve_chain(
             400, "CHAIN_UNSUPPORTED", "Chain unsupported",
             f"Chain {chain_param!r} is not supported",
         )
+    solana = CHAINS.get("solana")
+    if solana is None:
+        return _problem(
+            503, "CONFIG_UNAVAILABLE", "Chain registry unavailable",
+            "Server configuration is incomplete. Try again shortly.",
+        )
     try:
-        return CHAINS["solana"], validate_solana_mint(raw)
+        return solana, validate_solana_mint(raw)
     except MintValidationError as exc:
         return _problem(400, exc.code, "Invalid Solana mint", exc.message)
 
@@ -769,6 +825,17 @@ async def start_deep_scan(
     except MintValidationError as exc:
         return _problem(400, exc.code, "Invalid Solana mint", exc.message)
 
+    # Deduplicate identical submissions (active scan or fresh result).
+    existing_id = await scan_state.find_recent(valid_mint, x_device_id, DEEP_SCAN_DEDUP_S)
+    if existing_id is not None:
+        existing = await scan_state.get(existing_id)
+        return {
+            "scan_id": existing_id,
+            "mint": valid_mint,
+            "status": existing["status"] if existing else "pending",
+            "message": "Existing scan reused (deduplicated).",
+        }
+
     # Check quota before creating scan
     allowed, error = quota_counter.check_quota(x_device_id)
     if not allowed:
@@ -787,7 +854,49 @@ async def start_deep_scan(
     }
 
 
+def _timeout_payload(mint: str) -> dict[str, object]:
+    """Partial payload for a scan that hit the hard time budget."""
+    return {
+        "meta": {
+            "mint": mint,
+            "generated_at": datetime.now(UTC).isoformat(),
+            "depth": "deep",
+            "partial": True,
+        },
+        "modules": {
+            "pool": "unknown",
+            "security": "unknown",
+            "holders": "unknown",
+            "concentration": "unknown",
+            "amm": "unknown",
+            "cohort": "unknown",
+        },
+        "note": "Deep scan timed out; only partial/unknown data is available.",
+    }
+
+
 async def _run_deep_scan(scan_id: str, mint: str, device_id: str) -> None:
+    """Hard-bounded wrapper: every scan ends within DEEP_SCAN_TIMEOUT_S."""
+    try:
+        await asyncio.wait_for(
+            _deep_scan_pipeline(scan_id, mint, device_id),
+            timeout=DEEP_SCAN_TIMEOUT_S,
+        )
+    except TimeoutError:
+        logger.warning(
+            "deep scan timed out scan_id=%s after %.0fs", scan_id, DEEP_SCAN_TIMEOUT_S
+        )
+        await scan_state.update(
+            scan_id,
+            status=ScanStatus.TIMEOUT,
+            progress=100,
+            stage="timeout",
+            result=_timeout_payload(mint),
+            error=f"Scan timed out after {DEEP_SCAN_TIMEOUT_S:.0f}s; partial data only",
+        )
+
+
+async def _deep_scan_pipeline(scan_id: str, mint: str, device_id: str) -> None:
     """Background deep scan execution with progress updates."""
     await scan_state.update(scan_id, status=ScanStatus.RUNNING, progress=10, stage="fetching_holders")
 
@@ -920,9 +1029,11 @@ async def stream_scan(scan_id: str) -> StreamingResponse | JSONResponse:
                 yield f"event: progress\ndata: {{\"progress\": {current['progress']}, \"stage\": \"{current['stage']}\"}}\n\n"
                 last_progress = current["progress"]
 
-            if current["status"] in (ScanStatus.COMPLETED, ScanStatus.FAILED):
+            if current["status"] in (ScanStatus.COMPLETED, ScanStatus.FAILED, ScanStatus.TIMEOUT):
                 if current["status"] == ScanStatus.COMPLETED:
                     yield f"event: complete\ndata: {current['result']}\n\n"
+                elif current["status"] == ScanStatus.TIMEOUT:
+                    yield f"event: timeout\ndata: {current['result']}\n\n"
                 else:
                     yield f"event: error\ndata: {{\"error\": \"{current['error']}\"}}\n\n"
                 break

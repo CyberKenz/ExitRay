@@ -1,0 +1,40 @@
+# Keep the build context small and deterministic.
+.git
+.github
+.githooks
+.slim
+docs
+artifacts
+.hypothesis
+infra
+
+# Secrets — never in the build context
+.env
+.env.*
+!.env.example
+apps/api/.env
+apps/api/.env.*
+
+# Python caches / local venvs
+**/__pycache__
+**/*.py[cod]
+.venv
+**/.venv
+.pytest_cache
+**/.pytest_cache
+.ruff_cache
+**/.ruff_cache
+.mypy_cache
+**/.mypy_cache
+.hypothesis
+
+# Node / frontend (not part of the API image)
+node_modules
+**/node_modules
+.next
+**/.next
+**/*.tsbuildinfo
+apps/web
+
+# Local tooling
+*.log

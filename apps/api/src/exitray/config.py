@@ -50,14 +50,23 @@ class Settings:
 
 
 def _resolve_project_path(path: str | Path) -> Path:
-    """Resolve a relative config path against the project root (AGENTS.md dir)."""
+    """Resolve a relative config path without depending on the process cwd.
+
+    Candidates are walked from the module location upwards. A directory is
+    treated as the project root when it carries a known marker (AGENTS.md in
+    the repo, config/ in the Docker image) AND the requested file exists
+    there. Falls back to the raw relative path (clear FileNotFoundError).
+    """
     p = Path(path)
     if p.is_absolute():
         return p
     current = Path(__file__).resolve()
     for parent in current.parents:
-        if (parent / "AGENTS.md").exists():
-            return parent / p
+        if not ((parent / "AGENTS.md").exists() or (parent / "config").is_dir()):
+            continue
+        candidate = parent / p
+        if candidate.exists():
+            return candidate
     return p
 
 
@@ -109,15 +118,7 @@ def load_chains(path: str | Path = "config/chains.yaml") -> dict[str, ChainInfo]
 
 def load_risk_config(path: str | Path) -> dict[str, Any]:
     """Load and minimally validate config/risk.yaml. Fail fast on invalid config."""
-    # Resolve path relative to project root (where AGENTS.md is)
-    p = Path(path)
-    if not p.is_absolute():
-        # Find project root by looking for AGENTS.md
-        current = Path(__file__).resolve()
-        for parent in current.parents:
-            if (parent / "AGENTS.md").exists():
-                p = parent / path
-                break
+    p = _resolve_project_path(path)
     data = yaml.safe_load(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or "version" not in data or "weights" not in data:
         raise ValueError(f"Invalid risk config at {p}: missing version/weights")

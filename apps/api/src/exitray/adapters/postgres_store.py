@@ -41,17 +41,18 @@ class PostgresStore:
         if self._pool is None:
             async with self._lock:
                 if self._pool is None:
+                    raw = os.environ.get("DATABASE_URL") or self._database_url
+                    if not raw:
+                        raise StoreUnavailable("DATABASE_URL is not configured")
                     try:
-                        dsn = to_asyncpg_dsn(
-                            os.environ.get("DATABASE_URL") or self._database_url
-                        )
+                        dsn = to_asyncpg_dsn(raw)
                         self._pool = await asyncpg.create_pool(
                             dsn,
                             min_size=self._pool_min,
                             max_size=self._pool_max,
                             timeout=5.0,
                         )
-                    except (OSError, asyncpg.PostgresError) as exc:
+                    except (OSError, ValueError, asyncpg.PostgresError) as exc:
                         raise StoreUnavailable("database unavailable") from exc
         return self._pool
 

@@ -54,26 +54,53 @@ cd apps/web && npm run typecheck && npm run build && npm test && npm run a11y
 
 Deploy produksi mengikuti [docs/deployment.md](docs/deployment.md).
 
-## Deployment (free tier, launch-hardening 2026-12-10)
+## Deployment (free tier, launch-hardening 2026-12-11)
 
 Stack: Neon Postgres (`sslmode=require`) + SnapDeploy free container
-backend (Docker root `Dockerfile`, health `/v1/health`, tanpa kartu
-kredit) + frontend Vercel Hobby (root `apps/web`). CI:
-`.github/workflows/ci.yml` (gate); SnapDeploy dan Vercel auto-deploy
+backend (Docker root `Dockerfile`, tanpa kartu kredit) + frontend Vercel
+Hobby (root `apps/web`). CI: `.github/workflows/ci.yml` (gate); auto-deploy
 dari GitHub setelah push ke `main`.
 
-Langkah manual (akun dan secret hanya di dashboard platform, tidak pernah di repo/chat):
-1. Buat repo GitHub dari repo ini, push branch `main`.
-2. Neon: buat project + database, ambil connection string. Jalankan bootstrap
+### Backend (SnapDeploy)
+
+Start command di dashboard **wajib sama** dengan CMD image (port container 3000):
+
+```sh
+sh -c "exec uvicorn exitray.api.main:app --host 0.0.0.0 --port ${PORT:-3000} --workers 1 --timeout-keep-alive 30"
+```
+
+- Port: `3000`; health check path: `/health` (alias `/v1/health`).
+- Env wajib: `DATABASE_URL` (Neon, `postgresql+asyncpg://…sslmode=require`),
+  `DEVICE_SECRET`, `APP_ENV=production`, `PORT=3000`.
+- Env opsional: `HELIUS_API_KEY` (kosong → fallback RPC publik dengan timeout 8s),
+  `CORS_ORIGINS` (default sudah memuat `https://exitray.vercel.app`, localhost,
+  dan regex preview Vercel), `EXITRAY_PUBLIC_WEB_URL`.
+- Startup tahan salah konfigurasi: env hilang tidak membuat container crash;
+  `/health` tetap 200 dan endpoint yang bergantung padanya membalas 503.
+- Scan dibatasi: deep scan ≤25s (`DEEP_SCAN_TIMEOUT_S`), dedup device+mint 600s,
+  status akhir `done`/`partial`/`timeout`/`error` — tidak ada loading tanpa batas.
+
+Gate sebelum deploy (wajib hijau; build image + `/health` + CORS + CA valid/invalid):
+
+```sh
+make deploy-check
+```
+
+### Frontend (Vercel)
+
+Import repo, root directory `apps/web`, set `NEXT_PUBLIC_API_BASE` ke URL
+backend HTTPS SnapDeploy (bukan `NEXT_PUBLIC_API_URL`), lalu deploy.
+Setelah URL backend final diketahui, pastikan `CORS_ORIGINS` backend memuat
+domain frontend dan redeploy backend bila perlu.
+
+### Bootstrap database & rollback
+
+1. Neon: buat project + database, ambil connection string. Jalankan bootstrap
    idempoten: `SCHEMA_SQL` di `worker/snapshot_writer.py` lalu
    `worker/migrations/002_*.sql`, `003_*.sql`, `004_*.sql` (urutan nomor).
-3. SnapDeploy: buat container dari repo GitHub (root `Dockerfile` terbaca
-   otomatis), isi env `DATABASE_URL`, `HELIUS_API_KEY`, `DEVICE_SECRET`,
-   `APP_ENV=production`, `CORS_ORIGINS`, `EXITRAY_PUBLIC_WEB_URL`.
-4. Frontend: import repo ke Vercel, root directory `apps/web`, set
-   `NEXT_PUBLIC_API_BASE` ke URL backend HTTPS. Build produksi gagal bila
-   variabel ini kosong.
-5. Perbarui `CORS_ORIGINS` backend dengan URL frontend final, redeploy backend.
+2. Rollback backend: redeploy commit sebelumnya dari dashboard SnapDeploy
+   (image lama tetap tersedia), atau `git revert` commit bermasalah lalu push.
+   Rollback frontend: promote deployment sebelumnya di dashboard Vercel.
 
 Batasan yang diterima untuk MVP:
 - SnapDeploy free: 100 jam/bulan, tidur setelah 15 menit idle (bangun

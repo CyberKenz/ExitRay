@@ -113,8 +113,9 @@ export default function Home() {
     setStatus({ kind: "scanning", mint: target });
 
     const controller = new AbortController();
-    // 120s: free-tier backend may sleep; wake + auto-detect can exceed 45s.
-    const timeout = setTimeout(() => controller.abort(), 120000);
+    // 75s: covers a free-tier cold start (~60s) with headroom. The request
+    // is aborted after this and surfaced as an error — never infinite loading.
+    const timeout = setTimeout(() => controller.abort(), 75000);
     let outcome: "ready" | "error" = "error";
 
     try {
@@ -148,13 +149,15 @@ export default function Home() {
       setReport(body);
       setPhase("ready");
       setStatus({ kind: "ready" });
-    } catch {
-      if (attempt < 3) {
-        // Free-tier backend may have been asleep: its wake response (503
-        // without CORS headers) blocks the fetch. Retry with backoff
-        // (5s, 20s, 45s) covering the ~60s wake window.
+    } catch (err) {
+      const aborted =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
+      // Retry only connection-level failures (backend still waking). A
+      // timeout is terminal: retrying several 75s attempts reads as stuck.
+      if (!aborted && attempt < 2) {
         keepFocusOnRetry.current = restoreFocusToStatus.current;
-        const delays = [5000, 20000, 45000];
+        const delays = [5000, 15000];
         setTimeout(() => void scan(undefined, attempt + 1), delays[attempt]);
         return;
       }

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from threading import Lock
 from typing import Any
 
 from exitray.config import load_risk_config
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -36,7 +39,14 @@ class QuotaCounter:
     """
 
     def __init__(self, config_path: str = "config/risk.yaml") -> None:
-        self._config = load_risk_config(config_path)
+        try:
+            self._config = load_risk_config(config_path)
+        except (OSError, ValueError) as exc:
+            # Startup boundary: a missing/broken risk config must not kill the
+            # API. Quotas fall back to the documented defaults and the error is
+            # logged once; /health still answers.
+            logger.error("risk config unavailable for quota (%s); using defaults", exc)
+            self._config = {}
         quota_cfg = self._config.get("quota", {})
         self._global_limit = quota_cfg.get("deep_global_per_day", 15)
         self._device_daily_limit = quota_cfg.get("deep_per_device_per_day", 10)
