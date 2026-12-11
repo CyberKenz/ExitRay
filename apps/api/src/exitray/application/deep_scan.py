@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import httpx
+
 from exitray.adapters.classification import ClassificationAdapter, merge_amounts
 from exitray.adapters.helius import HeliusDeepScanAdapter
 from exitray.application.quota import get_quota_counter
@@ -125,7 +127,7 @@ class DeepScanService:
                 holders = await helius.get_largest_accounts(mint)
                 if not holders:
                     raise DeepScanError("No token accounts found")
-            except Exception as exc:  # RPC unavailable, -32600, etc.
+            except httpx.HTTPError as exc:  # RPC unavailable, -32600, etc.
                 warning = f"Holder data unavailable: {exc}"
                 partial = True
                 holders = []

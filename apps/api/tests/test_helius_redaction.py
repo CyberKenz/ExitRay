@@ -6,8 +6,8 @@ import pytest
 from exitray.adapters.helius import HeliusDeepScanAdapter
 from exitray.config import Settings
 
-HELIUS_SECRET = "testkey1234567890secret"  # noqa: FLY002 - dummy value
-ALCHEMY_SECRET = "alchemykey987654321"  # noqa: FLY002 - dummy value
+HELIUS_SECRET = "testkey1234567890secret"
+ALCHEMY_SECRET = "alchemykey987654321"
 
 
 class _FailingClient:
