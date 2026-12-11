@@ -1,0 +1,139 @@
+# ExitRay — Render Free Tier Configuration
+# Deploy: Push to GitHub → Connect repo in Render Dashboard → render.yaml detected automatically
+# Free Tier Limits:
+#   - Web Service: 750 hrs/month, sleeps after 15 min inactivity, ~1 min cold start
+#   - PostgreSQL: Free for 30 days, then $7/month (no free tier after trial)
+#   - Background Worker: 750 hrs/month (shared with web service quota)
+#   - No credit card required for free tier
+
+services:
+  # ─────────────────────────────────────────────────────────────────────────────
+  # API Web Service (FastAPI)
+  # ─────────────────────────────────────────────────────────────────────────────
+  - type: web
+    name: exitray-api
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile.render
+    dockerContext: .
+    plan: free
+    region: singapore  # closest to Indonesia
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: PYTHONDONTWRITEBYTECODE
+        value: "1"
+      - key: EXITRAY_RATE_LIMIT_PER_MIN
+        value: "600"
+      - key: EXITRAY_TRUSTED_PROXY_COUNT
+        value: "1"
+      # Secrets (set in Render Dashboard → Environment → Secret Files/Values)
+      - key: DATABASE_URL
+        sync: false
+      - key: HELIUS_API_KEY
+        sync: false
+      - key: GO_PLUS_ACCESS_TOKEN
+        sync: false
+      - key: DEVICE_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: CORS_ORIGIN_REGEX
+        sync: false
+      - key: EXITRAY_PUBLIC_WEB_URL
+        sync: false
+      - key: CONFIG_PATH
+        value: /app/config/risk.yaml
+      - key: CHAINS_PATH
+        value: /app/config/chains.yaml
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Background Worker: Snapshot Scheduler (runs every 15 min)
+  # ─────────────────────────────────────────────────────────────────────────────
+  - type: worker
+    name: exitray-scheduler
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile.render.worker
+    dockerContext: .
+    plan: free
+    region: singapore
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: PYTHONDONTWRITEBYTECODE
+        value: "1"
+      - key: CONFIG_PATH
+        value: /app/config/risk.yaml
+      - key: CHAINS_PATH
+        value: /app/config/chains.yaml
+      - key: SNAPSHOT_INTERVAL_S
+        value: "900"
+      # Secrets
+      - key: DATABASE_URL
+        sync: false
+      - key: HELIUS_API_KEY
+        sync: false
+      - key: DEVICE_SECRET
+        sync: false
+      - key: WATCH_MINTS
+        sync: false
+      - key: CONFIG_VERSION
+        sync: false
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Background Worker: Drift Scheduler (runs deep scans at 1h/6h/24h intervals)
+  # ─────────────────────────────────────────────────────────────────────────────
+  - type: worker
+    name: exitray-drift
+    runtime: docker
+    dockerfilePath: ./apps/api/Dockerfile.render.worker
+    dockerContext: .
+    plan: free
+    region: singapore
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: PYTHONDONTWRITEBYTECODE
+        value: "1"
+      - key: CONFIG_PATH
+        value: /app/config/risk.yaml
+      - key: CHAINS_PATH
+        value: /app/config/chains.yaml
+      # Secrets
+      - key: DATABASE_URL
+        sync: false
+      - key: HELIUS_API_KEY
+        sync: false
+      - key: DEVICE_SECRET
+        sync: false
+      - key: WATCH_MINTS
+        sync: false
+      - key: CONFIG_VERSION
+        sync: false
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # PostgreSQL Database (Free for 30 days only!)
+  # ─────────────────────────────────────────────────────────────────────────────
+  - type: pserv
+    name: exitray-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: 16
+    # Note: After 30 days, this requires a paid plan ($7/month for Starter)
+    # Alternative: Use Neon (free tier persistent) or Supabase (free tier)
+    # and set DATABASE_URL as secret in the web/worker services above.
+
+databases:
+  - name: exitray-db
+    databaseName: exitray
+    user: exitray
+    # plan: free  # 30-day trial only
