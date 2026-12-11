@@ -11,7 +11,7 @@ services:
       context: .
     # Identical to the image CMD. SnapDeploy asks for an explicit start
     # command when it cannot infer one; keep both in sync.
-    command: uvicorn exitray.api.main:app --host 0.0.0.0 --port 3000 --workers 1 --timeout-keep-alive 30
+    command: uvicorn exitray.api.main:app --host 0.0.0.0 --port 3000 --workers 1 --timeout-keep-alive 30 --proxy-headers --forwarded-allow-ips=*
     env:
       APP_ENV: production
       PYTHONUNBUFFERED: "1"

@@ -53,4 +53,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '3000') + '/health', timeout=5)" || exit 1
 
-CMD ["sh", "-c", "exec uvicorn exitray.api.main:app --host 0.0.0.0 --port ${PORT:-3000} --workers 1 --timeout-keep-alive 30"]
+CMD ["sh", "-c", "exec uvicorn exitray.api.main:app --host 0.0.0.0 --port ${PORT:-3000} --workers 1 --timeout-keep-alive 30 --proxy-headers --forwarded-allow-ips=*"]
