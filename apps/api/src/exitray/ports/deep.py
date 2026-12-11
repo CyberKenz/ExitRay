@@ -113,6 +113,7 @@ class DeepScanResult:
     depth: str = "deep"
     partial: bool = False
     warning: str | None = None
+    error_code: str | None = None
 
 
 class DeepScanProvider(Protocol):

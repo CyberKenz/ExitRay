@@ -26,9 +26,9 @@ const LANG_STORAGE_KEY = "exitray.lang";
 const TOTAL_TIMEOUT_MS = 180000;
 const RETRY_DELAYS_MS = [5000, 10000, 15000, 20000, 25000];
 // Deep scan polling config
-const POLL_INTERVAL_MS = 1500;
-const POLL_MAX_ATTEMPTS = 40; // ~60s max
-const POLL_MAX_FAILURES = 3;
+const POLL_INTERVAL_MS = 2000;
+const POLL_MAX_ATTEMPTS = 20; // ~40s max
+const POLL_MAX_FAILURES = 2;
 
 type Phase = "idle" | "loading" | "deep_scanning" | "error" | "ready" | "partial";
 

@@ -120,6 +120,7 @@ class DeepScanService:
 
         async with HeliusDeepScanAdapter(self._settings) as helius:
             # 1. Get largest token accounts (may fail for huge-holder tokens)
+            error_code: str | None = None
             try:
                 holders = await helius.get_largest_accounts(mint)
                 if not holders:
@@ -128,6 +129,14 @@ class DeepScanService:
                 warning = f"Holder data unavailable: {exc}"
                 partial = True
                 holders = []
+                # Extract error code from exception for downstream propagation
+                error_code = "RPC_UNAVAILABLE"
+                if "429" in str(exc) or "Too Many Requests" in str(exc):
+                    error_code = "QUOTA_EXCEEDED"
+                elif "403" in str(exc) or "Forbidden" in str(exc):
+                    error_code = "RPC_UNAVAILABLE"
+                elif "timeout" in str(exc).lower() or "Timeout" in str(exc):
+                    error_code = "TIMEOUT"
 
             # If we have holders, continue full pipeline
             if holders:
@@ -192,6 +201,7 @@ class DeepScanService:
                     depth="deep",
                     partial=partial,
                     warning=warning,
+                    error_code=error_code,
                 )
 
         # Partial path: no holders, return what we have with warning
@@ -210,6 +220,7 @@ class DeepScanService:
             depth="deep",
             partial=True,
             warning=warning or "Holder data unavailable",
+            error_code=error_code,
         )
 
 

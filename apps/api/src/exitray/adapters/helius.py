@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import os
 import re
 import time
@@ -30,16 +31,16 @@ from exitray.ports.deep import (
 )
 
 # Default public fallbacks, used when SOLANA_RPC_ENDPOINTS not set.
+# ankr requires API key; publicnode requires token for indexed methods.
 DEFAULT_PUBLIC_ENDPOINTS: tuple[str, ...] = (
     "https://api.mainnet-beta.solana.com",
     "https://solana-rpc.publicnode.com",
-    "https://rpc.ankr.com/solana",
 )
 
 # Per-request budget: the whole deep scan is additionally capped by the API.
-RPC_TIMEOUT_S = 8.0
-RPC_CONNECT_TIMEOUT_S = 5.0
-RPC_ATTEMPTS_PER_ENDPOINT = 2
+RPC_TIMEOUT_S = 4.0
+RPC_CONNECT_TIMEOUT_S = 3.0
+RPC_ATTEMPTS_PER_ENDPOINT = 1
 RPC_BACKOFF_BASE_S = 0.25
 
 # Circuit breaker: cooldown after 403/429/timeout
@@ -49,6 +50,9 @@ CB_TRIGGER_EXCEPTIONS = (httpx.TimeoutException, httpx.ConnectError)
 
 # Total budget per RPC call (all endpoints combined)
 RPC_TOTAL_BUDGET_S = 12.0
+
+# Max concurrent RPC calls to avoid overwhelming endpoints
+RPC_MAX_CONCURRENCY = 2
 
 
 def _truthy(value: str | None) -> bool:
@@ -92,12 +96,13 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         self._endpoints = self._build_endpoints()
         self._base_url = self._endpoints[0] if self._endpoints else ""
         self._cb = _CircuitBreaker()
+        self._semaphore = asyncio.Semaphore(RPC_MAX_CONCURRENCY)
 
     def _build_endpoints(self) -> list[str]:
         """Helius (if configured and enabled) → custom RPC → env list → public fallbacks."""
         use_public = _truthy(os.environ.get("USE_PUBLIC_RPC"))
         endpoints: list[str] = []
-        key = self._settings.helius_api_key
+        key = (self._settings.helius_api_key or "").strip()
         if key and not use_public:
             endpoints.append(f"https://mainnet.helius-rpc.com/?api-key={key}")
         custom = os.environ.get("SOLANA_RPC_URL", "").strip()
@@ -116,6 +121,15 @@ class HeliusDeepScanAdapter(DeepScanProvider):
             if endpoint not in seen:
                 seen.add(endpoint)
                 ordered.append(endpoint)
+        # Log effective endpoint configuration at startup
+        if not hasattr(HeliusDeepScanAdapter, "_logged_endpoints"):
+            HeliusDeepScanAdapter._logged_endpoints = True
+            logging.getLogger(__name__).info(
+                "RPC endpoints configured: %s (helius=%s use_public=%s)",
+                [self._host(e) for e in ordered],
+                bool(key),
+                use_public,
+            )
         return ordered or list(DEFAULT_PUBLIC_ENDPOINTS)
 
     async def __aenter__(self) -> Self:
@@ -145,49 +159,53 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         errors: list[dict[str, Any]] = []
         start_total = time.monotonic()
 
+        async def try_endpoint(endpoint: str) -> Any | None:
+            async with self._semaphore:
+                if self._cb.is_open(endpoint):
+                    errors.append({"host": self._host(endpoint), "error": "circuit_open"})
+                    return None
+
+                for attempt in range(RPC_ATTEMPTS_PER_ENDPOINT):
+                    if time.monotonic() - start_total >= RPC_TOTAL_BUDGET_S:
+                        errors.append({"host": self._host(endpoint), "error": "total_budget_exceeded"})
+                        return None
+
+                    t0 = time.monotonic()
+                    try:
+                        resp = await self._client.post(endpoint, json=payload)
+                        latency_ms = int((time.monotonic() - t0) * 1000)
+                        resp.raise_for_status()
+                        data = resp.json()
+                        if "error" in data:
+                            err = data["error"]
+                            code = err.get("code") if isinstance(err, dict) else None
+                            errors.append({"host": self._host(endpoint), "status": resp.status_code, "latency_ms": latency_ms, "rpc_code": code, "message": str(err)[:200]})
+                            if code in CB_TRIGGER_CODES:
+                                self._cb.trip(endpoint)
+                            raise httpx.HTTPError(f"RPC error: {err}")
+                        self._cb.record_success(endpoint)
+                        return data["result"]
+                    except CB_TRIGGER_EXCEPTIONS as exc:
+                        latency_ms = int((time.monotonic() - t0) * 1000)
+                        errors.append({"host": self._host(endpoint), "status": "timeout/connect", "latency_ms": latency_ms, "error": type(exc).__name__})
+                        self._cb.trip(endpoint)
+                    except (httpx.HTTPError, ValueError) as exc:
+                        latency_ms = int((time.monotonic() - t0) * 1000)
+                        status = getattr(exc, "response", None)
+                        status_code = status.status_code if status is not None else "error"
+                        errors.append({"host": self._host(endpoint), "status": status_code, "latency_ms": latency_ms, "error": str(exc)[:200]})
+                    if attempt + 1 < RPC_ATTEMPTS_PER_ENDPOINT:
+                        await asyncio.sleep(RPC_BACKOFF_BASE_S * (2**attempt))
+                return None
+
+        # Try endpoints sequentially but with concurrency limit
         for endpoint in self._endpoints:
-            # Respect total budget
             if time.monotonic() - start_total >= RPC_TOTAL_BUDGET_S:
                 errors.append({"host": self._host(endpoint), "error": "total_budget_exceeded"})
                 break
-
-            if self._cb.is_open(endpoint):
-                errors.append({"host": self._host(endpoint), "error": "circuit_open"})
-                continue
-
-            for attempt in range(RPC_ATTEMPTS_PER_ENDPOINT):
-                # Respect total budget per attempt
-                if time.monotonic() - start_total >= RPC_TOTAL_BUDGET_S:
-                    errors.append({"host": self._host(endpoint), "error": "total_budget_exceeded"})
-                    break
-
-                t0 = time.monotonic()
-                try:
-                    resp = await self._client.post(endpoint, json=payload)
-                    latency_ms = int((time.monotonic() - t0) * 1000)
-                    resp.raise_for_status()
-                    data = resp.json()
-                    if "error" in data:
-                        err = data["error"]
-                        code = err.get("code") if isinstance(err, dict) else None
-                        errors.append({"host": self._host(endpoint), "status": resp.status_code, "latency_ms": latency_ms, "rpc_code": code, "message": str(err)[:200]})
-                        # Trip breaker on 403/429
-                        if code in CB_TRIGGER_CODES:
-                            self._cb.trip(endpoint)
-                        raise httpx.HTTPError(f"RPC error: {err}")
-                    self._cb.record_success(endpoint)
-                    return data["result"]
-                except CB_TRIGGER_EXCEPTIONS as exc:
-                    latency_ms = int((time.monotonic() - t0) * 1000)
-                    errors.append({"host": self._host(endpoint), "status": "timeout/connect", "latency_ms": latency_ms, "error": type(exc).__name__})
-                    self._cb.trip(endpoint)
-                except (httpx.HTTPError, ValueError) as exc:
-                    latency_ms = int((time.monotonic() - t0) * 1000)
-                    status = getattr(exc, "response", None)
-                    status_code = status.status_code if status is not None else "error"
-                    errors.append({"host": self._host(endpoint), "status": status_code, "latency_ms": latency_ms, "error": str(exc)[:200]})
-                if attempt + 1 < RPC_ATTEMPTS_PER_ENDPOINT:
-                    await asyncio.sleep(RPC_BACKOFF_BASE_S * (2**attempt))
+            result = await try_endpoint(endpoint)
+            if result is not None:
+                return result
 
         # All endpoints exhausted — aggregate error with full detail
         detail = self._redacted(str(errors))

@@ -1056,7 +1056,7 @@ async def _deep_scan_pipeline(scan_id: str, mint: str, device_id: str) -> None:
             payload["warning"] = result.warning
 
         final_status = ScanStatus.PARTIAL if result.partial else ScanStatus.COMPLETED
-        error_code = "RPC_UNAVAILABLE" if result.partial else None
+        error_code = result.error_code if result.partial else None
 
         await scan_state.update(
             scan_id,
