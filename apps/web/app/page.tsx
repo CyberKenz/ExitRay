@@ -22,8 +22,9 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
 const LANG_STORAGE_KEY = "exitray.lang";
 // Free-tier cold start: SnapDeploy answers with a 503 "waking up" page that
 // carries no CORS headers, so the browser reports it as a network failure.
-// Retry on a growing delay for ~105s instead of giving up after two attempts.
-const RETRY_DELAYS_MS = [5000, 10000, 15000, 20000, 25000, 30000];
+// Retry with growing delay until the total deadline (~3 min) covers the wake.
+const TOTAL_TIMEOUT_MS = 180000;
+const RETRY_DELAYS_MS = [5000, 10000, 15000, 20000, 25000];
 
 type Phase = "idle" | "loading" | "error" | "ready";
 
@@ -123,11 +124,12 @@ export default function Home() {
     setReport(null);
     setStatus({ kind: "scanning", mint: target });
 
+    const startTime = Date.now();
+    const deadline = startTime + TOTAL_TIMEOUT_MS;
+    // Per-attempt timeout: never more than 2 min, and never past the deadline.
+    const attemptTimeoutMs = Math.min(120000, deadline - startTime);
     const controller = new AbortController();
-    // 150s: a sleeping free-tier container can take 60–120s to wake. The
-    // request is aborted after this and surfaced as an error — never
-    // infinite loading.
-    const timeout = setTimeout(() => controller.abort(), 150000);
+    const timeout = setTimeout(() => controller.abort(), attemptTimeoutMs);
     let outcome: "ready" | "error" = "error";
 
     try {
@@ -138,10 +140,19 @@ export default function Home() {
       const body = (await resp.json().catch(() => null)) as unknown;
 
       if (!resp.ok) {
-        // 502/503/504 usually mean the free container is still waking.
-        if ([502, 503, 504].includes(resp.status) && attempt < RETRY_DELAYS_MS.length) {
+        // 502/503/504 usually mean the free container is still waking. Retry
+        // until the total deadline is reached.
+        if (
+          [502, 503, 504].includes(resp.status) &&
+          attempt < RETRY_DELAYS_MS.length &&
+          Date.now() < deadline
+        ) {
           keepFocusOnRetry.current = restoreFocusToStatus.current;
-          setTimeout(() => void scan(undefined, attempt + 1), RETRY_DELAYS_MS[attempt]);
+          const delay = Math.min(
+            RETRY_DELAYS_MS[attempt],
+            deadline - Date.now(),
+          );
+          setTimeout(() => void scan(undefined, attempt + 1), delay);
           return;
         }
         const problem = (body ?? {}) as Partial<ProblemDetails>;
@@ -171,12 +182,20 @@ export default function Home() {
       const aborted =
         (err instanceof DOMException && err.name === "AbortError") ||
         (err instanceof Error && err.name === "AbortError");
-      // Retry connection-level failures (backend still waking) on a growing
-      // delay. A timeout is terminal: retrying several 150s attempts reads as
-      // stuck.
-      if (!aborted && attempt < RETRY_DELAYS_MS.length) {
+      // Retry connection-level failures (backend still waking) until the
+      // total deadline. A deadline-exceeded timeout is terminal: retrying
+      // forever reads as stuck.
+      if (
+        !aborted &&
+        attempt < RETRY_DELAYS_MS.length &&
+        Date.now() < deadline
+      ) {
         keepFocusOnRetry.current = restoreFocusToStatus.current;
-        setTimeout(() => void scan(undefined, attempt + 1), RETRY_DELAYS_MS[attempt]);
+        const delay = Math.min(
+          RETRY_DELAYS_MS[attempt],
+          deadline - Date.now(),
+        );
+        setTimeout(() => void scan(undefined, attempt + 1), delay);
         return;
       }
       setError({ fallback: "network" });

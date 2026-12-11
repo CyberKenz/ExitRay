@@ -458,6 +458,38 @@ def _problem(status: int, code: str, title: str, detail: str) -> JSONResponse:
     )
 
 
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(
+    request: Request, exc: Exception
+) -> JSONResponse:
+    """Global safety net: never return a bare 500 without CORS headers.
+
+    A 500 that bypasses CORSMiddleware makes the browser report a network
+    failure instead of the real error. Always answer with RFC 9457 + CORS so
+    the frontend can classify and retry it. Never leak internals.
+    """
+    request_id = getattr(request.state, "request_id", None)
+    origin = request.headers.get("origin", "")
+    content: dict[str, object] = {
+        "type": "https://api.exitray.example/problems/internal",
+        "title": "Internal server error",
+        "status": 500,
+        "detail": "The server encountered an unexpected error. Try again shortly.",
+        "code": "INTERNAL",
+    }
+    if request_id:
+        content["request_id"] = request_id
+    return JSONResponse(
+        status_code=500,
+        media_type="application/problem+json",
+        headers={
+            "access-control-allow-origin": origin or "*",
+            "access-control-allow-headers": "Content-Type, X-Device-ID",
+        },
+        content=content,
+    )
+
+
 def _pool_payload(pool: PoolInfo | None) -> dict[str, object] | None:
     if pool is None:
         return None
