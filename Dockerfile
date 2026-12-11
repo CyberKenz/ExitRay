@@ -51,12 +51,12 @@ ENV APP_ENV=production
 # Switch to non-root user
 USER appuser
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
-
 # Install uvicorn (needed for runtime)
 RUN pip install uvicorn
 
-# Start command
-CMD ["python", "-m", "uvicorn", "exitray.api.main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "1"]
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:3000/health')" || exit 1
+
+# Start command (port 3000 for SnapDeploy)
+CMD ["python", "-m", "uvicorn", "exitray.api.main:app", "--host", "0.0.0.0", "--port", "3000"]
