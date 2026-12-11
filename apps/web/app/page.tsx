@@ -20,11 +20,13 @@ import { isReport } from "@/lib/guards";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
 const LANG_STORAGE_KEY = "exitray.lang";
-// Free-tier cold start: SnapDeploy answers with a 503 "waking up" page that
-// carries no CORS headers, so the browser reports it as a network failure.
-// Retry with growing delay until the total deadline (~3 min) covers the wake.
-const TOTAL_TIMEOUT_MS = 180000;
-const RETRY_DELAYS_MS = [5000, 10000, 15000, 20000, 25000];
+const DEVICE_STORAGE_KEY = "exitray.deviceId";
+// Absolute scan budget: first result <=3s, complete <=15s, hard stop 25s.
+// Connection retries (backend waking) share this same 25s deadline — after
+// it the UI shows a classified error with a manual retry instead of
+// loading forever.
+const TOTAL_TIMEOUT_MS = 25000;
+const RETRY_DELAYS_MS = [1000, 2000, 3000, 5000];
 // Deep scan polling config
 const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_ATTEMPTS = 20; // ~40s max
@@ -38,6 +40,26 @@ interface DeepScanState {
   progress: number;
   errorCode?: string;
   warning?: string;
+}
+
+function getDeviceId(): string {
+  try {
+    const existing = window.localStorage.getItem(DEVICE_STORAGE_KEY);
+    if (existing) return existing;
+    const created =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `device-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    window.localStorage.setItem(DEVICE_STORAGE_KEY, created);
+    return created;
+  } catch {
+    return "anonymous-device";
+  }
+}
+
+function isValidTarget(target: string): boolean {
+  if (/^0x[0-9a-fA-F]{40}$/.test(target)) return true; // EVM
+  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(target); // Solana base58
 }
 
 function readStoredLang(): Lang | null {
@@ -63,6 +85,9 @@ export default function Home() {
   const restoreFocusToStatus = useRef(false);
   const keepFocusOnRetry = useRef(false);
   const pollAbortRef = useRef<AbortController | null>(null);
+  // Generation counter: authoritative poll cancellation. The AbortController
+  // ref alone is unreliable because pollDeepScan clears it in its finally.
+  const pollGenRef = useRef(0);
 
   const copy = pageCopy[lang];
 
@@ -120,6 +145,7 @@ export default function Home() {
 
   // Cancel any in-flight deep scan poll on unmount or new scan
   function cancelPoll() {
+    pollGenRef.current += 1;
     pollAbortRef.current?.abort();
     pollAbortRef.current = null;
   }
@@ -130,7 +156,7 @@ export default function Home() {
     try {
       const resp = await fetch(`${API_BASE}/v1/scans`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Device-ID": getDeviceId() },
         body: JSON.stringify({ mint: target }),
         signal: controller.signal,
       });
@@ -156,6 +182,7 @@ export default function Home() {
     error?: string;
     error_code?: string;
     warning?: string;
+    sections?: Record<string, { status: string; reason?: string | null }>;
   } | null> {
     const controller = new AbortController();
     pollAbortRef.current = controller;
@@ -175,23 +202,34 @@ export default function Home() {
         error?: string;
         error_code?: string;
         warning?: string;
+        sections?: Record<string, { status: string; reason?: string | null }>;
       };
     } catch {
       return null;
     } finally {
       clearTimeout(timeout);
-      pollAbortRef.current = null;
+      if (pollAbortRef.current === controller) pollAbortRef.current = null;
     }
   }
 
-  async function runDeepScanPoll(scanId: string) {
+  async function runDeepScanPoll(scanId: string, hasLightReport = false) {
+    const gen = pollGenRef.current;
+    const degradeToPartial = (warning: string, code?: string) => {
+      setPhase("partial");
+      setStatus({ kind: "partial", code, warning });
+    };
     let failures = 0;
     for (let attempt = 0; attempt < POLL_MAX_ATTEMPTS; attempt++) {
-      if (pollAbortRef.current?.signal.aborted) return;
+      if (gen !== pollGenRef.current) return;
       const data = await pollDeepScan(scanId);
+      if (gen !== pollGenRef.current) return;
       if (!data) {
         failures++;
-        if (failures >= POLL_MAX_FAILURES) {
+        if (failures > POLL_MAX_FAILURES) {
+          if (hasLightReport) {
+            degradeToPartial("Deep scan unavailable; basic data shown.", "DEEP_SCAN_ERROR");
+            return;
+          }
           setError({
             code: "DEEP_SCAN_ERROR",
             fallback: "unexpected",
@@ -205,12 +243,13 @@ export default function Home() {
         continue;
       }
       failures = 0;
+      const holdersSection = data.sections?.holders;
       setDeepScan({
         scanId,
         stage: data.stage,
         progress: data.progress,
         errorCode: data.error_code,
-        warning: data.warning,
+        warning: data.warning ?? holdersSection?.reason ?? undefined,
       });
       setStatus({
         kind: "deep_scanning",
@@ -229,9 +268,27 @@ export default function Home() {
             warning: data.warning,
           });
         } else if (data.error) {
+          if (hasLightReport) {
+            degradeToPartial(data.error, data.error_code);
+          } else {
+            setError({
+              code: data.error_code ?? "DEEP_SCAN_ERROR",
+              detail: data.error,
+              fallback: "unexpected",
+            });
+            setPhase("error");
+            setStatus({ kind: "failed", code: data.error_code });
+          }
+        }
+        return;
+      }
+      if (data.status === "failed" || data.status === "timeout") {
+        if (hasLightReport) {
+          degradeToPartial(data.error ?? "Deep scan unavailable; basic data shown.", data.error_code);
+        } else {
           setError({
             code: data.error_code ?? "DEEP_SCAN_ERROR",
-            detail: data.error,
+            detail: data.error ?? "Deep scan failed",
             fallback: "unexpected",
           });
           setPhase("error");
@@ -239,19 +296,14 @@ export default function Home() {
         }
         return;
       }
-      if (data.status === "failed" || data.status === "timeout") {
-        setError({
-          code: data.error_code ?? "DEEP_SCAN_ERROR",
-          detail: data.error ?? "Deep scan failed",
-          fallback: "unexpected",
-        });
-        setPhase("error");
-        setStatus({ kind: "failed", code: data.error_code });
-        return;
-      }
       await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
     }
-    // Max attempts reached
+    // Max attempts reached: keep the light result, mark deep as unavailable.
+    if (gen !== pollGenRef.current) return;
+    if (hasLightReport) {
+      degradeToPartial("Deep scan still running; basic data shown.", "TIMEOUT");
+      return;
+    }
     setError({
       code: "TIMEOUT",
       fallback: "unexpected",
@@ -265,6 +317,13 @@ export default function Home() {
     event?.preventDefault();
     const target = mint.trim();
     if (!target || scanInFlight.current) return;
+    if (!isValidTarget(target)) {
+      cancelPoll();
+      setError({ code: "INVALID_MINT", fallback: "invalidMint" });
+      setPhase("error");
+      setStatus({ kind: "failed", code: "INVALID_MINT" });
+      return;
+    }
     scanInFlight.current = true;
     cancelPoll();
 
@@ -285,8 +344,8 @@ export default function Home() {
 
     const startTime = Date.now();
     const deadline = startTime + TOTAL_TIMEOUT_MS;
-    // Per-attempt timeout: never more than 2 min, and never past the deadline.
-    const attemptTimeoutMs = Math.min(120000, deadline - startTime);
+    // Per-attempt timeout: never more than 10s, and never past the deadline.
+    const attemptTimeoutMs = Math.min(10000, deadline - startTime);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), attemptTimeoutMs);
     let outcome: "ready" | "error" | "deep_scan" = "error";
@@ -339,22 +398,24 @@ export default function Home() {
       setPhase("ready");
       setStatus({ kind: "ready" });
 
-      // Start deep scan in background
-      const scanId = await startDeepScan(target);
-      if (scanId) {
-        setPhase("deep_scanning");
-        setStatus({ kind: "deep_scanning", mint: target, stage: "starting", progress: 0 });
-        await runDeepScanPoll(scanId);
+      // Start deep scan in background. A deep-scan failure must never
+      // discard the light report already on screen: degrade to partial.
+      try {
+        const scanId = await startDeepScan(target);
+        if (scanId) {
+          setPhase("deep_scanning");
+          setStatus({ kind: "deep_scanning", mint: target, stage: "starting", progress: 0 });
+          await runDeepScanPoll(scanId, true);
+        }
+      } catch {
+        setPhase("partial");
+        setStatus({ kind: "partial", warning: "Deep scan unavailable; basic data shown." });
       }
     } catch (err) {
-      const aborted =
-        (err instanceof DOMException && err.name === "AbortError") ||
-        (err instanceof Error && err.name === "AbortError");
-      // Retry connection-level failures (backend still waking) until the
-      // total deadline. A deadline-exceeded timeout is terminal: retrying
-      // forever reads as stuck.
+      // Retry connection-level failures and per-attempt timeouts (backend
+      // still waking) until the total deadline. The per-attempt AbortError
+      // is retryable; only the overall deadline is terminal.
       if (
-        !aborted &&
         attempt < RETRY_DELAYS_MS.length &&
         Date.now() < deadline
       ) {

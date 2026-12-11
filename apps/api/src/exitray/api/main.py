@@ -33,7 +33,7 @@ from exitray.adapters.postgres_store import (
     WatchlistLimitReached,
 )
 from exitray.adapters.rugcheck import RugCheckSecurityProvider
-from exitray.application.deep_scan import DeepScanError, DeepScanService, QuotaExceededError
+from exitray.application.deep_scan import DeepScanService, QuotaExceededError
 from exitray.application.drift import hash_device_id
 from exitray.application.quota import get_quota_counter
 from exitray.application.report_cache import TTLCache
@@ -230,7 +230,7 @@ app.add_middleware(
     or None,
 )
 
-REPORT_CACHE_TTL_S = 60
+REPORT_CACHE_TTL_S = float(os.environ.get("REPORT_CACHE_TTL_S", "300"))
 report_cache = TTLCache(ttl_seconds=float(REPORT_CACHE_TTL_S))
 # F-05: negative cache for auto-detect probes (unknown EVM CA), bounded size.
 negative_cache = TTLCache(ttl_seconds=300.0, maxsize=1000)
@@ -253,9 +253,15 @@ class ScanStatus(str, Enum):
 # Hard ceiling for one deep scan. Every scan ends as completed/failed/timeout
 # within this budget; the UI never polls forever.
 DEEP_SCAN_TIMEOUT_S = float(os.environ.get("DEEP_SCAN_TIMEOUT_S", "25"))
-# Reuse a recently completed scan for the same device+mint instead of paying
-# Helius credits again (results are valid for the report cache window).
+# Stage A (pool + security, no RPC) per-source budget: first result must
+# appear within ~3s even if one HTTP source hangs or rate-limits.
+STAGE_A_TIMEOUT_S = float(os.environ.get("STAGE_A_TIMEOUT_S", "3"))
+# Dedup window kept for compatibility; dedup itself now applies ONLY to
+# queued/running scans — a POST after a terminal scan always starts a new
+# scan_id (repeat-CA speed comes from the report cache, not job reuse).
 DEEP_SCAN_DEDUP_S = float(os.environ.get("DEEP_SCAN_DEDUP_S", "600"))
+# Terminal scans are pruned after this age so in-memory state stays bounded.
+SCAN_RETENTION_S = float(os.environ.get("SCAN_RETENTION_S", "3600"))
 
 
 class ScanState:
@@ -265,7 +271,9 @@ class ScanState:
 
     async def create(self, mint: str, device_id: str) -> str:
         scan_id = str(uuid.uuid4())[:8]
+        now = datetime.now(UTC).isoformat()
         async with self._lock:
+            self._prune_locked()
             self._scans[scan_id] = {
                 "scan_id": scan_id,
                 "mint": mint,
@@ -275,9 +283,34 @@ class ScanState:
                 "stage": "initializing",
                 "result": None,
                 "error": None,
-                "created_at": datetime.now(UTC).isoformat(),
+                "error_code": None,
+                "sections": {},
+                "created_at": now,
+                "updated_at": now,
             }
         return scan_id
+
+    def _prune_locked(self) -> None:
+        """Drop terminal scans older than SCAN_RETENTION_S (bounded memory)."""
+        now = datetime.now(UTC)
+        terminal = {
+            ScanStatus.COMPLETED,
+            ScanStatus.PARTIAL,
+            ScanStatus.FAILED,
+            ScanStatus.TIMEOUT,
+        }
+        stale = []
+        for sid, scan in self._scans.items():
+            if scan["status"] not in terminal:
+                continue
+            try:
+                age = (now - datetime.fromisoformat(scan["updated_at"])).total_seconds()
+            except (ValueError, KeyError):
+                continue
+            if age > SCAN_RETENTION_S:
+                stale.append(sid)
+        for sid in stale:
+            self._scans.pop(sid, None)
 
     async def update(
         self,
@@ -288,6 +321,7 @@ class ScanState:
         result: dict[str, Any] | None = None,
         error: str | None = None,
         error_code: str | None = None,
+        sections: dict[str, Any] | None = None,
     ) -> None:
         async with self._lock:
             if scan_id in self._scans:
@@ -297,12 +331,17 @@ class ScanState:
                     self._scans[scan_id]["progress"] = progress
                 if stage:
                     self._scans[scan_id]["stage"] = stage
-                if result:
+                if result is not None:
                     self._scans[scan_id]["result"] = result
-                if error:
+                if error is not None:
                     self._scans[scan_id]["error"] = error
-                if error_code:
+                if error_code is not None:
                     self._scans[scan_id]["error_code"] = error_code
+                if sections is not None:
+                    merged = dict(self._scans[scan_id].get("sections") or {})
+                    merged.update(sections)
+                    self._scans[scan_id]["sections"] = merged
+                self._scans[scan_id]["updated_at"] = datetime.now(UTC).isoformat()
 
     async def get(self, scan_id: str) -> dict[str, Any] | None:
         async with self._lock:
@@ -313,31 +352,29 @@ class ScanState:
             self._scans.pop(scan_id, None)
 
     async def find_recent(
-        self, mint: str, device_id: str, completed_ttl_s: float
+        self, mint: str, device_id: str, completed_ttl_s: float = 0.0
     ) -> str | None:
-        """Return an active or recently completed scan for this device+mint.
+        """Return an ACTIVE scan for this device+mint, if any.
 
-        Deduplicates identical submissions so a double-click cannot spend
-        Helius quota twice (budget-aware, AGENTS.md).
+        Dedup applies only to queued/running scans (double-click guard).
+        A POST after a terminal scan always creates a new scan_id and runs
+        a new pipeline; repeat-CA speed comes from the report cache.
+        ``completed_ttl_s`` is accepted for backward compatibility and
+        intentionally unused.
         """
-        now = datetime.now(UTC)
         async with self._lock:
             for scan in self._scans.values():
                 if scan["mint"] != mint or scan["device_id"] != device_id:
                     continue
                 if scan["status"] in (ScanStatus.PENDING, ScanStatus.RUNNING):
                     return str(scan["scan_id"])
-                if scan["status"] == ScanStatus.COMPLETED:
-                    try:
-                        age = (now - datetime.fromisoformat(scan["created_at"])).total_seconds()
-                    except ValueError:
-                        continue
-                    if age <= completed_ttl_s:
-                        return str(scan["scan_id"])
         return None
 
 
 scan_state = ScanState()
+# Strong references to background scan tasks: asyncio.create_task alone can
+# be garbage-collected mid-flight, leaving a scan stuck in "running".
+_scan_tasks: dict[str, asyncio.Task[None]] = {}
 deep_scan_service = DeepScanService(settings)
 quota_counter = get_quota_counter(settings.config_path)
 
@@ -707,18 +744,22 @@ async def get_report(
 
     async def _fetch_pool() -> tuple[list[PoolInfo], str]:
         try:
-            result = await provider.list_pools(valid_mint, chain_info.chain_id_name)
+            result = await asyncio.wait_for(
+                provider.list_pools(valid_mint, chain_info.chain_id_name),
+                timeout=STAGE_A_TIMEOUT_S,
+            )
             return result, "ok" if result else "unknown"
-        except httpx.HTTPError:
+        except (httpx.HTTPError, TimeoutError):
             return [], "unknown"  # graceful degradation: partial report, not 500
 
     async def _fetch_security() -> tuple[SecurityInfo | None, str]:
         try:
-            result = await security_provider.get_security(
-                valid_mint, chain_info.chain_id_name
+            result = await asyncio.wait_for(
+                security_provider.get_security(valid_mint, chain_info.chain_id_name),
+                timeout=STAGE_A_TIMEOUT_S,
             )
             return result, "ok"
-        except httpx.HTTPError:
+        except (httpx.HTTPError, TimeoutError):
             return None, "unknown"  # graceful degradation: partial report, not 500
 
     # Run both providers concurrently; a failure in one never cancels the other.
@@ -901,10 +942,11 @@ async def start_deep_scan(
     except MintValidationError as exc:
         return _problem(400, exc.code, "Invalid Solana mint", exc.message)
 
-    # Deduplicate identical submissions (active scan or fresh result).
-    existing_id = await scan_state.find_recent(valid_mint, x_device_id, DEEP_SCAN_DEDUP_S)
+    # Deduplicate only identical ACTIVE submissions (double-click guard).
+    existing_id = await scan_state.find_recent(valid_mint, x_device_id)
     if existing_id is not None:
         existing = await scan_state.get(existing_id)
+        logger.info("scan dedup hit mint=%s scan_id=%s", valid_mint, existing_id)
         return {
             "scan_id": existing_id,
             "mint": valid_mint,
@@ -919,8 +961,10 @@ async def start_deep_scan(
 
     scan_id = await scan_state.create(valid_mint, x_device_id)
 
-    # Start background task
-    asyncio.create_task(_run_deep_scan(scan_id, valid_mint, x_device_id))
+    # Start background task and keep a strong reference until it finishes.
+    task = asyncio.create_task(_run_deep_scan(scan_id, valid_mint, x_device_id))
+    _scan_tasks[scan_id] = task
+    task.add_done_callback(lambda _t, sid=scan_id: _scan_tasks.pop(sid, None))
 
     return {
         "scan_id": scan_id,
@@ -987,38 +1031,147 @@ async def _run_deep_scan(scan_id: str, mint: str, device_id: str) -> None:
         )
 
 
+def _section(status: str, data: Any = None, reason: str | None = None) -> dict[str, Any]:
+    return {"status": status, "data": data, "reason": reason}
+
+
 async def _deep_scan_pipeline(scan_id: str, mint: str, device_id: str) -> None:
-    """Background deep scan execution with progress updates."""
-    await scan_state.update(scan_id, status=ScanStatus.RUNNING, progress=10, stage="fetching_holders")
+    """Background deep scan: Stage A (fast HTTP, parallel) then Stage B (deep).
+
+    Stage A failures degrade to "unknown" sections; Stage B failures degrade
+    to PARTIAL with Stage A data preserved. This pipeline never raises and
+    always writes a terminal status (done|partial|failed|timeout via the
+    _run_deep_scan wrapper).
+    """
+    from exitray.adapters.geckoterminal import GeckoTerminalPoolProvider
+    from exitray.adapters.rugcheck import RugCheckSecurityProvider
+
+    pending = {name: _section("pending") for name in
+               ("pool", "security", "holders", "concentration", "amm", "cohort")}
+    await scan_state.update(
+        scan_id, status=ScanStatus.RUNNING, progress=10,
+        stage="fetching_pool_security", sections=pending,
+    )
+
+    # --- Stage A: pool + security in parallel, per-source timeout ---------
+    async def _stage_a_pool() -> tuple[list[PoolInfo], str]:
+        try:
+            pools = await asyncio.wait_for(
+                GeckoTerminalPoolProvider().list_pools(mint),
+                timeout=STAGE_A_TIMEOUT_S,
+            )
+            return pools, "ok" if pools else "unknown"
+        except Exception as exc:  # noqa: BLE001 - degrade, never fail scan
+            logger.info("scan step scan_id=%s step=pool status=unavailable err=%s",
+                        scan_id, type(exc).__name__)
+            return [], "unknown"
+
+    async def _stage_a_security() -> tuple[SecurityInfo | None, str]:
+        try:
+            sec = await asyncio.wait_for(
+                RugCheckSecurityProvider().get_security(mint),
+                timeout=STAGE_A_TIMEOUT_S,
+            )
+            return sec, "ok"
+        except Exception as exc:  # noqa: BLE001 - degrade, never fail scan
+            logger.info("scan step scan_id=%s step=security status=unavailable err=%s",
+                        scan_id, type(exc).__name__)
+            return None, "unknown"
+
+    t_a = monotonic()
+    (pools_result, pool_status), (security_result, security_status) = await asyncio.gather(
+        _stage_a_pool(), _stage_a_security(), return_exceptions=False
+    )
+    top_pool = pools_result[0] if pools_result else None
+    logger.info(
+        "scan step scan_id=%s step=stage_a ms=%d pool=%s security=%s",
+        scan_id, int((monotonic() - t_a) * 1000), pool_status, security_status,
+    )
+    sections_a = {
+        "pool": _section(
+            "ok" if pool_status == "ok" else "unavailable",
+            _pool_payload(top_pool),
+            None if pool_status == "ok" else "pool data unavailable",
+        ),
+        "security": _section(
+            "ok" if security_status == "ok" else "unavailable",
+            _security_payload(security_result),
+            None if security_status == "ok" else "security data unavailable",
+        ),
+    }
+    await scan_state.update(
+        scan_id, progress=40, stage="deep_scan", sections=sections_a,
+    )
+
+    def _stage_a_payload(warning: str, error_code: str) -> dict[str, Any]:
+        return {
+            "meta": {
+                "mint": mint,
+                "generated_at": datetime.now(UTC).isoformat(),
+                "depth": "deep",
+                "partial": True,
+            },
+            "modules": {
+                "pool": pool_status,
+                "security": security_status,
+                "holders": "unknown",
+                "concentration": "unknown",
+                "amm": "unknown",
+                "cohort": "unknown",
+            },
+            "pool": _pool_payload(top_pool),
+            "security": _security_payload(security_result),
+            "warning": warning,
+            "error_code": error_code,
+        }
+
+    # --- Stage B: deep scan (RPC holders with RugCheck fallback) ----------
+    t_b = monotonic()
+    try:
+        result = await deep_scan_service.run_deep_scan(
+            mint, device_id, top_pool, security_result,
+        )
+    except QuotaExceededError as exc:
+        logger.info("scan step scan_id=%s step=deep status=quota_exceeded", scan_id)
+        await scan_state.update(
+            scan_id, status=ScanStatus.FAILED, progress=100, stage="error",
+            result=_stage_a_payload(str(exc), "QUOTA_EXCEEDED"),
+            error=str(exc), error_code="QUOTA_EXCEEDED",
+            sections={
+                "holders": _section("unavailable", None, "quota exceeded"),
+                "concentration": _section("unavailable", None, "quota exceeded"),
+                "amm": _section("unavailable", None, "quota exceeded"),
+                "cohort": _section("unavailable", None, "quota exceeded"),
+            },
+        )
+        return
+    except Exception as exc:  # noqa: BLE001 - Stage B must not cancel Stage A
+        logger.info(
+            "scan step scan_id=%s step=deep status=unavailable ms=%d err=%s",
+            scan_id, int((monotonic() - t_b) * 1000), type(exc).__name__,
+        )
+        await scan_state.update(
+            scan_id, status=ScanStatus.PARTIAL, progress=100, stage="partial",
+            result=_stage_a_payload(
+                "Deep data unavailable; basic data shown.", "UPSTREAM_UNAVAILABLE"
+            ),
+            error_code="UPSTREAM_UNAVAILABLE",
+            sections={
+                "holders": _section("unavailable", None, "deep scan unavailable"),
+                "concentration": _section("unavailable", None, "deep scan unavailable"),
+                "amm": _section("unavailable", None, "deep scan unavailable"),
+                "cohort": _section("unavailable", None, "deep scan unavailable"),
+            },
+        )
+        return
+
+    logger.info(
+        "scan step scan_id=%s step=deep ms=%d holders=%d partial=%s",
+        scan_id, int((monotonic() - t_b) * 1000), len(result.holders), result.partial,
+    )
+    await scan_state.update(scan_id, progress=90, stage="finalizing")
 
     try:
-        # Fetch light report data first (pool + security)
-        from exitray.adapters.geckoterminal import GeckoTerminalPoolProvider
-        from exitray.adapters.rugcheck import RugCheckSecurityProvider
-
-        pool_provider = GeckoTerminalPoolProvider()
-        security_provider = RugCheckSecurityProvider()
-
-        await scan_state.update(scan_id, progress=20, stage="fetching_pool_security")
-
-        pools_result = await pool_provider.list_pools(mint)
-        security_result = await security_provider.get_security(mint)
-
-        top_pool = pools_result[0] if pools_result else None
-
-        await scan_state.update(scan_id, progress=40, stage="deep_scan")
-
-        # Run deep scan
-        result = await deep_scan_service.run_deep_scan(
-            mint,
-            device_id,
-            top_pool,
-            security_result,
-        )
-
-        await scan_state.update(scan_id, progress=90, stage="finalizing")
-
-        # Calculate risk assessment
         risk = calculate_risk_index(
             concentration=result.concentration,
             amm=result.cpmm_waterfall,
@@ -1027,68 +1180,74 @@ async def _deep_scan_pipeline(scan_id: str, mint: str, device_id: str) -> None:
             pool=top_pool,
             config_path=settings.config_path,
         )
+        risk_payload: dict[str, Any] | None = _risk_payload(risk)
+    except Exception:  # omit risk, frontend renders UNKNOWN
+        logger.debug("deep risk calc failed scan_id=%s", scan_id, exc_info=True)
+        risk_payload = None
 
-        # Build response payload
-        modules = {
-            "pool": "ok" if top_pool else "unknown",
-            "security": "ok" if security_result else "unknown",
-            "holders": "ok" if result.holders else "unknown",
-            "concentration": "ok" if result.holders else "unknown",
-            "amm": "ok" if result.cpmm_waterfall.points else "unknown",
-            "cohort": "ok" if result.launch_cohort.wallets else "unknown",
-        }
+    modules = {
+        "pool": pool_status,
+        "security": security_status,
+        "holders": "ok" if result.holders else "unknown",
+        "concentration": "ok" if result.holders else "unknown",
+        "amm": "ok" if result.cpmm_waterfall.points else "unknown",
+        "cohort": "ok" if result.launch_cohort.wallets else "unknown",
+    }
+    payload: dict[str, Any] = {
+        "meta": {
+            "mint": result.mint,
+            "generated_at": result.generated_at,
+            "depth": "deep",
+            "partial": result.partial,
+        },
+        "modules": modules,
+        "pool": _pool_payload(top_pool),
+        "security": _security_payload(security_result),
+        "holders": [_holder_payload(h) for h in result.holders],
+        "concentration": _concentration_payload(result.concentration),
+        "amm_waterfall": _cpmm_payload(result.cpmm_waterfall),
+        "launch_cohort": _cohort_payload(result.launch_cohort),
+    }
+    if risk_payload is not None:
+        payload["risk"] = risk_payload
+    if result.warning:
+        payload["warning"] = result.warning
 
-        payload = {
-            "meta": {
-                "mint": result.mint,
-                "generated_at": result.generated_at,
-                "depth": "deep",
-                "partial": result.partial,
-            },
-            "modules": modules,
-            "holders": [_holder_payload(h) for h in result.holders],
-            "concentration": _concentration_payload(result.concentration),
-            "amm_waterfall": _cpmm_payload(result.cpmm_waterfall),
-            "launch_cohort": _cohort_payload(result.launch_cohort),
-            "risk": _risk_payload(risk),
-        }
-        if result.warning:
-            payload["warning"] = result.warning
+    holders_reason = result.warning if not result.holders else None
+    sections_b = {
+        "holders": _section(
+            "ok" if result.holders else "unavailable",
+            payload["holders"] if result.holders else None,
+            holders_reason,
+        ),
+        "concentration": _section(
+            "ok" if result.holders else "unavailable",
+            payload["concentration"] if result.holders else None,
+            holders_reason,
+        ),
+        "amm": _section(
+            "ok" if result.cpmm_waterfall.points else "unavailable",
+            payload["amm_waterfall"] if result.cpmm_waterfall.points else None,
+            None if result.cpmm_waterfall.points else "amm inputs unavailable",
+        ),
+        "cohort": _section(
+            "ok" if result.launch_cohort.wallets else "unavailable",
+            payload["launch_cohort"] if result.launch_cohort.wallets else None,
+            None if result.launch_cohort.wallets else "cohort unavailable",
+        ),
+    }
 
-        final_status = ScanStatus.PARTIAL if result.partial else ScanStatus.COMPLETED
-        error_code = result.error_code if result.partial else None
-
-        await scan_state.update(
-            scan_id,
-            status=final_status,
-            progress=100,
-            stage="completed" if not result.partial else "partial",
-            result=payload,
-            error_code=error_code,
-        )
-
-    except QuotaExceededError as exc:
-        await scan_state.update(
-            scan_id,
-            status=ScanStatus.FAILED,
-            error=str(exc),
-            error_code="QUOTA_EXCEEDED",
-        )
-    except DeepScanError as exc:
-        await scan_state.update(
-            scan_id,
-            status=ScanStatus.FAILED,
-            error=str(exc),
-            error_code="DEEP_SCAN_ERROR",
-        )
-    except Exception:  # boundary: mark scan failed, never 500/leak internals
-        logging.getLogger(__name__).exception("deep scan failed scan_id=%s", scan_id)
-        await scan_state.update(
-            scan_id,
-            status=ScanStatus.FAILED,
-            error="Internal error",
-            error_code="INTERNAL",
-        )
+    final_status = ScanStatus.PARTIAL if result.partial else ScanStatus.COMPLETED
+    await scan_state.update(
+        scan_id,
+        status=final_status,
+        progress=100,
+        stage="completed" if not result.partial else "partial",
+        result=payload,
+        error_code=result.error_code if result.partial else None,
+        sections=sections_b,
+    )
+    logger.info("scan done scan_id=%s status=%s", scan_id, final_status.value)
 
 
 @app.get("/v1/scans/{scan_id}", response_model=None)
@@ -1098,13 +1257,15 @@ async def get_scan(scan_id: str) -> dict[str, object] | JSONResponse:
     if not scan:
         return _problem(404, "SCAN_NOT_FOUND", "Scan not found", f"Scan {scan_id} does not exist")
 
-    response = {
+    response: dict[str, object] = {
         "scan_id": scan["scan_id"],
         "mint": scan["mint"],
         "status": scan["status"],
         "progress": scan["progress"],
         "stage": scan["stage"],
         "created_at": scan["created_at"],
+        "updated_at": scan.get("updated_at", scan["created_at"]),
+        "sections": scan.get("sections") or {},
     }
     if scan["result"]:
         response["result"] = scan["result"]

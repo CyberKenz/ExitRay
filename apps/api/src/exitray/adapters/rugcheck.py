@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from exitray.ports.security import SecurityInfo
+from exitray.ports.security import SecurityInfo, TopHolder
 
 BASE_URL = "https://api.rugcheck.xyz/v1"
 
@@ -35,14 +35,45 @@ def _authority_present(token: dict[str, Any], key: str) -> bool | None:
     return token[key] is not None
 
 
+def _parse_top_holders(payload: dict[str, Any]) -> tuple[TopHolder, ...]:
+    """Parse RugCheck topHolders[] defensively; bad rows are skipped."""
+    holders: list[TopHolder] = []
+    raw = payload.get("topHolders")
+    if not isinstance(raw, list):
+        return ()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        address = item.get("address")
+        amount = _decimal_or_none(item.get("amount"))
+        if not isinstance(address, str) or not address or amount is None:
+            continue
+        decimals = item.get("decimals")
+        holders.append(
+            TopHolder(
+                address=address,
+                amount=amount,
+                decimals=int(decimals) if isinstance(decimals, int) else 0,
+                ui_amount=_decimal_or_none(item.get("uiAmount")),
+                pct=_decimal_or_none(item.get("pct")),
+                owner=item.get("owner") if isinstance(item.get("owner"), str) else None,
+                insider=bool(item.get("insider")),
+            )
+        )
+    return tuple(holders)
+
+
 def parse_report(payload: dict[str, Any]) -> SecurityInfo:
     """Parse full report: authorities live under payload['token']."""
     token = payload.get("token") or {}
+    total = payload.get("totalHolders")
     return SecurityInfo(
         mint_authority_present=_authority_present(token, "mintAuthority"),
         freeze_authority_present=_authority_present(token, "freezeAuthority"),
         lp_status="unknown",  # LP lock % comes from summary endpoint
         source="rugcheck",
+        top_holders=_parse_top_holders(payload),
+        total_holders=int(total) if isinstance(total, int) else None,
     )
 
 
@@ -67,6 +98,8 @@ def merge_security(report: SecurityInfo, summary: SecurityInfo) -> SecurityInfo:
         unlock_at=summary.unlock_at,
         locker=summary.locker,
         source="rugcheck",
+        top_holders=report.top_holders,
+        total_holders=report.total_holders,
     )
 
 

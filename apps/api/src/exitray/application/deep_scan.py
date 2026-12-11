@@ -15,6 +15,7 @@ from exitray.domain.amm import simulate_cpmm_waterfall
 from exitray.domain.cohort import analyze_launch_cohort
 from exitray.domain.concentration import calculate_concentration
 from exitray.ports.deep import (
+    AccountInfo,
     ConcentrationMetrics,
     CPMMWaterfall,
     DeepScanResult,
@@ -122,12 +123,18 @@ class DeepScanService:
         partial = False
 
         async with HeliusDeepScanAdapter(self._settings) as helius:
-            # 1. Get largest token accounts (may fail for huge-holder tokens)
+            # 1. Get largest token accounts (may fail for huge-holder tokens,
+            # or on every free RPC — proven 2026-12-11, see probe script).
+            # Failure here must never fail the scan: fall back to RugCheck
+            # topHolders (already fetched for the security section), and
+            # only then degrade to holders="unavailable" + partial.
             error_code: str | None = None
             try:
                 holders = await helius.get_largest_accounts(mint)
                 if not holders:
-                    raise DeepScanError("No token accounts found")
+                    error_code = "RPC_UNAVAILABLE"
+                    warning = "Holder data unavailable: no token accounts returned"
+                    partial = True
             except httpx.HTTPError as exc:  # RPC unavailable, -32600, etc.
                 warning = f"Holder data unavailable: {exc}"
                 partial = True
@@ -141,11 +148,42 @@ class DeepScanService:
                 elif "timeout" in str(exc).lower() or "Timeout" in str(exc):
                     error_code = "TIMEOUT"
 
+            if not holders and security_info is not None and security_info.top_holders:
+                holders = [
+                    HolderInfo(
+                        address=h.address,
+                        amount=h.amount,
+                        decimals=h.decimals,
+                        ui_amount=h.ui_amount,
+                    )
+                    for h in security_info.top_holders
+                ]
+                warning = (
+                    f"Holder data via RugCheck fallback (RPC: {error_code or 'empty'})"
+                )
+
             # If we have holders, continue full pipeline
             if holders:
-                # 2. Get account info for classification
+                # 2. Get account info for classification. A failure here
+                # must not discard the holders we already have: classify
+                # with unknown owners (heuristic "unknown") instead.
                 addresses = [h.address for h in holders]
-                accounts = await helius.get_multiple_accounts(addresses)
+                try:
+                    accounts = await helius.get_multiple_accounts(addresses)
+                except httpx.HTTPError as exc:
+                    warning = f"{warning or ''} Classification RPC unavailable: {exc}".strip()
+                    partial = True
+                    accounts = [
+                        AccountInfo(
+                            address=a,
+                            owner="",
+                            lamports=0,
+                            data=None,
+                            executable=False,
+                            rent_epoch=None,
+                        )
+                        for a in addresses
+                    ]
 
                 # 3. Classify addresses
                 classifier = ClassificationAdapter(helius)

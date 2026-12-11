@@ -31,11 +31,14 @@ from exitray.ports.deep import (
 )
 
 # Default public fallbacks, used when SOLANA_RPC_ENDPOINTS not set.
-# ankr requires API key; publicnode requires token for indexed methods.
+# Probe 2026-12-11 (scripts/probe_upstreams.py): publicnode returns 403
+# "Indexed requests require a personal token" and ankr-public fails DNS /
+# 403 without a key — both proven unusable without credentials, so they
+# are NOT defaults. api.mainnet-beta.solana.com answers getTokenSupply /
+# getMultipleAccounts (200) and fails getTokenLargestAccounts fast (429),
+# which the deep scan handles via the RugCheck holders fallback.
 DEFAULT_PUBLIC_ENDPOINTS: tuple[str, ...] = (
     "https://api.mainnet-beta.solana.com",
-    "https://solana-rpc.publicnode.com",
-    "https://public-api.ankr.com/solana",  # Ankr public (no key required for basic calls)
 )
 
 # Per-request budget: the whole deep scan is additionally capped by the API.
@@ -85,6 +88,11 @@ class _CircuitBreaker:
         self._open_until.pop(endpoint, None)
 
 
+# Shared across adapter instances: a per-scan breaker would reset every
+# scan and never protect later scans from a proven-bad endpoint.
+_SHARED_CB = _CircuitBreaker()
+
+
 class HeliusDeepScanAdapter(DeepScanProvider):
     """Solana JSON-RPC adapter for deep scan data with public fallback."""
 
@@ -96,7 +104,7 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         self._own_client = client is None
         self._endpoints = self._build_endpoints()
         self._base_url = self._endpoints[0] if self._endpoints else ""
-        self._cb = _CircuitBreaker()
+        self._cb = _SHARED_CB
         self._semaphore = asyncio.Semaphore(RPC_MAX_CONCURRENCY)
 
     def _build_endpoints(self) -> list[str]:
@@ -115,9 +123,10 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         custom = os.environ.get("SOLANA_RPC_URL", "").strip()
         if custom:
             endpoints.append(custom)
-        # Ankr with API key (higher priority than public)
+        # Ankr with API key (higher priority than public); paid, so it is
+        # skipped under USE_PUBLIC_RPC like Helius/Alchemy.
         ankr_key = os.environ.get("ANKR_API_KEY", "").strip()
-        if ankr_key:
+        if ankr_key and not use_public:
             endpoints.append(f"https://public-api.ankr.com/solana?api_key={ankr_key}")
         # SOLANA_RPC_ENDPOINTS takes priority over defaults
         env_eps = _parse_endpoints(os.environ.get("SOLANA_RPC_ENDPOINTS"))
@@ -154,7 +163,12 @@ class HeliusDeepScanAdapter(DeepScanProvider):
 
     def _redacted(self, text: str) -> str:
         """Strip the API key and URL query strings from logs/exceptions."""
-        for key in (self._settings.helius_api_key, self._settings.alchemy_api_key):
+        keys = (
+            self._settings.helius_api_key,
+            self._settings.alchemy_api_key,
+            os.environ.get("ANKR_API_KEY", ""),
+        )
+        for key in keys:
             if key:
                 text = text.replace(key, "***")
         return re.sub(r"(https?://[^\s\"']+)\?[^\s\"']*", r"\1?***", text)
@@ -206,6 +220,10 @@ class HeliusDeepScanAdapter(DeepScanProvider):
                         latency_ms = int((time.monotonic() - t0) * 1000)
                         status = getattr(exc, "response", None)
                         status_code = status.status_code if status is not None else "error"
+                        # HTTP 403/429 (raise_for_status path) must trip the
+                        # breaker too — previously only RPC error codes did.
+                        if status_code in CB_TRIGGER_CODES:
+                            self._cb.trip(endpoint)
                         errors.append({"host": self._host(endpoint), "status": status_code, "latency_ms": latency_ms, "error": str(exc)[:200]})
                     if attempt + 1 < RPC_ATTEMPTS_PER_ENDPOINT:
                         await asyncio.sleep(RPC_BACKOFF_BASE_S * (2**attempt))

@@ -1,14 +1,23 @@
 """H-01: deep scan must never guess fee, pool type, or reserves."""
 
 from decimal import Decimal
+from typing import Any, Self
 
+import httpx
+import pytest
+
+import exitray.application.deep_scan as deep_scan_module
 from exitray.adapters.geckoterminal import parse_pools
 from exitray.application.deep_scan import (
+    DeepScanService,
     _pool_type,
     _reserve_base,
     _unknown_waterfall,
 )
+from exitray.config import Settings
+from exitray.ports.deep import AccountInfo
 from exitray.ports.pool import PoolInfo
+from exitray.ports.security import SecurityInfo, TopHolder
 
 
 def _pool(**kwargs: object) -> PoolInfo:
@@ -42,6 +51,63 @@ def test_unknown_waterfall_shape() -> None:
     assert wf.top3_impact_pct is None
     assert wf.confidence == 0.0
     assert wf.label is not None and "unknown" in wf.label
+
+
+class _RpcDownAdapter:
+    """Fake RPC adapter: largest-accounts always fails (free-RPC reality)."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    async def get_largest_accounts(self, mint: str) -> list[Any]:
+        raise httpx.HTTPError("RPC unavailable after 1 endpoint(s): 429")
+
+    async def get_multiple_accounts(self, addresses: list[str]) -> list[AccountInfo]:
+        return [
+            AccountInfo(address=a, owner="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                        lamports=1, data=None, executable=False, rent_epoch=None)
+            for a in addresses
+        ]
+
+
+@pytest.mark.asyncio
+async def test_deep_scan_falls_back_to_rugcheck_holders(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RPC down + RugCheck topHolders present -> holders from fallback, partial."""
+    monkeypatch.setattr(deep_scan_module, "HeliusDeepScanAdapter", _RpcDownAdapter)
+    service = DeepScanService(Settings())
+    security = SecurityInfo(
+        source="rugcheck",
+        top_holders=(
+            TopHolder(address="TokenAcct111", amount=Decimal(900), decimals=6,
+                      ui_amount=Decimal("0.0009")),
+            TopHolder(address="TokenAcct222", amount=Decimal(100), decimals=6,
+                      ui_amount=Decimal("0.0001")),
+        ),
+        total_holders=2,
+    )
+    result = await service.run_deep_scan("SomeMint111", "fallback-test-device", None, security)
+    assert len(result.holders) == 2
+    assert result.partial is True
+    assert result.warning is not None and "RugCheck fallback" in result.warning
+
+
+@pytest.mark.asyncio
+async def test_deep_scan_partial_when_rpc_and_rugcheck_both_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RPC down + no RugCheck holders -> partial result, never an exception."""
+    monkeypatch.setattr(deep_scan_module, "HeliusDeepScanAdapter", _RpcDownAdapter)
+    service = DeepScanService(Settings())
+    result = await service.run_deep_scan("SomeMint111", "fallback-test-device-2", None, None)
+    assert result.holders == []
+    assert result.partial is True
+    assert result.error_code == "QUOTA_EXCEEDED"  # 429 in fake RPC error
 
 
 def test_parse_pools_fee_and_type_from_payload() -> None:

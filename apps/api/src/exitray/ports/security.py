@@ -8,6 +8,23 @@ from typing import Protocol
 
 
 @dataclass(frozen=True)
+class TopHolder:
+    """One top holder from RugCheck report (free holder source, proven 200).
+
+    Mirrors RugCheck ``topHolders[]``: token-account address, raw amount,
+    decimals, UI amount, pct of supply, wallet owner, insider flag.
+    """
+
+    address: str
+    amount: Decimal
+    decimals: int
+    ui_amount: Decimal | None = None
+    pct: Decimal | None = None
+    owner: str | None = None
+    insider: bool = False
+
+
+@dataclass(frozen=True)
 class SecurityInfo:
     # Solana fields (RugCheck)
     mint_authority_present: bool | None = None
@@ -33,6 +50,10 @@ class SecurityInfo:
     sell_tax: Decimal | None = None  # 0..1 fraction
     cannot_sell_all: bool | None = None
     slippage_modifiable: bool | None = None
+    # RugCheck holders (free fallback when no RPC supports
+    # getTokenLargestAccounts); empty tuple = unknown, never invented.
+    top_holders: tuple[TopHolder, ...] = ()
+    total_holders: int | None = None
 
 
 class SecurityProvider(Protocol):
