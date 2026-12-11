@@ -2,9 +2,10 @@
 # Deploy: Push to GitHub → Connect repo in Render Dashboard → render.yaml detected automatically
 # Free Tier Limits:
 #   - Web Service: 750 hrs/month, sleeps after 15 min inactivity, ~1 min cold start
-#   - PostgreSQL: Free for 30 days, then $7/month (no free tier after trial)
 #   - Background Worker: 750 hrs/month (shared with web service quota)
 #   - No credit card required for free tier
+# Note: Using Neon PostgreSQL (free tier persistent) instead of Render PostgreSQL
+#       (30-day trial only, then $7/month)
 
 services:
   # ─────────────────────────────────────────────────────────────────────────────
@@ -34,8 +35,6 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: HELIUS_API_KEY
-        sync: false
-      - key: GO_PLUS_ACCESS_TOKEN
         sync: false
       - key: DEVICE_SECRET
         sync: false
@@ -120,20 +119,14 @@ services:
       - key: CONFIG_VERSION
         sync: false
 
-  # ─────────────────────────────────────────────────────────────────────────────
-  # PostgreSQL Database (Free for 30 days only!)
-  # ─────────────────────────────────────────────────────────────────────────────
-  - type: pserv
-    name: exitray-db
-    plan: free
-    region: singapore
-    postgresMajorVersion: 16
-    # Note: After 30 days, this requires a paid plan ($7/month for Starter)
-    # Alternative: Use Neon (free tier persistent) or Supabase (free tier)
-    # and set DATABASE_URL as secret in the web/worker services above.
-
-databases:
-  - name: exitray-db
-    databaseName: exitray
-    user: exitray
-    # plan: free  # 30-day trial only
+# ─────────────────────────────────────────────────────────────────────────────
+# PostgreSQL Database - NOT DEPLOYED (using Neon instead)
+# Render PostgreSQL is 30-day trial only, then $7/month
+# Using Neon free tier (persistent, Singapore region) instead
+# ─────────────────────────────────────────────────────────────────────────────
+# databases:
+#   - name: exitray-db
+#     databaseName: exitray
+#     user: exitray
+#     postgresMajorVersion: 16
+#     plan: free  # 30-day trial only
