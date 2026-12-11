@@ -1,0 +1,107 @@
+# SnapDeploy configuration for ExitRay
+# https://snapdeploy.com/docs
+
+services:
+  - name: exitray-api
+    type: web
+    region: singapore
+    plan: free
+    build:
+      dockerfile: Dockerfile
+      context: .
+    env:
+      APP_ENV: production
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      # Database
+      DATABASE_URL: ${DATABASE_URL}
+      # Security
+      DEVICE_SECRET: ${DEVICE_SECRET}
+      # API Keys (Helius kosong untuk pakai RPC publik)
+      HELIUS_API_KEY: ""
+      # CORS
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX}
+      # Public URL
+      EXITRAY_PUBLIC_WEB_URL: ${EXITRAY_PUBLIC_WEB_URL}
+      # Config paths
+      CONFIG_PATH: config/risk.yaml
+      CHAINS_PATH: config/chains.yaml
+      # Rate limiting
+      EXITRAY_RATE_LIMIT_PER_MIN: "600"
+      EXITRAY_TRUSTED_PROXY_COUNT: "1"
+      # Watchlist
+      WATCH_MINTS: ${WATCH_MINTS}
+      CONFIG_VERSION: ${CONFIG_VERSION}
+    health_check:
+      path: /health
+      interval: 30s
+      timeout: 10s
+      start_period: 5s
+      retries: 3
+    resources:
+      cpu: 1
+      memory: 512MB
+      timeout: 30s
+    scaling:
+      min_instances: 1
+      max_instances: 1
+      # Auto-sleep after 15 min idle (free tier)
+      sleep_after_idle: 900s
+
+  - name: exitray-scheduler
+    type: worker
+    region: singapore
+    plan: free
+    build:
+      dockerfile: Dockerfile
+      context: .
+    env:
+      APP_ENV: production
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      DATABASE_URL: ${DATABASE_URL}
+      DEVICE_SECRET: ${DEVICE_SECRET}
+      HELIUS_API_KEY: ""
+      CONFIG_PATH: config/risk.yaml
+      CHAINS_PATH: config/chains.yaml
+      SNAPSHOT_INTERVAL_S: "900"
+      WATCH_MINTS: ${WATCH_MINTS}
+      CONFIG_VERSION: ${CONFIG_VERSION}
+    command: python -m exitray.worker scheduler
+    resources:
+      cpu: 1
+      memory: 512MB
+      timeout: 60s
+
+  - name: exitray-drift
+    type: worker
+    region: singapore
+    plan: free
+    build:
+      dockerfile: Dockerfile
+      context: .
+    env:
+      APP_ENV: production
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      DATABASE_URL: ${DATABASE_URL}
+      DEVICE_SECRET: ${DEVICE_SECRET}
+      HELIUS_API_KEY: ""
+      CONFIG_PATH: config/risk.yaml
+      CHAINS_PATH: config/chains.yaml
+      WATCH_MINTS: ${WATCH_MINTS}
+      CONFIG_VERSION: ${CONFIG_VERSION}
+    command: python -m exitray.worker drift
+    resources:
+      cpu: 1
+      memory: 512MB
+      timeout: 120s
+
+# Database - gunakan Neon (gratis, persistent)
+# PostgreSQL di SnapDeploy hanya 30 hari trial
+# database:
+#   name: exitray-db
+#   type: postgresql
+#   region: singapore
+#   plan: free
