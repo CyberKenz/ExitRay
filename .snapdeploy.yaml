@@ -23,6 +23,11 @@ services:
       DEVICE_SECRET: ${DEVICE_SECRET}
       # API Keys (Helius Free Plan - 1M credits/bulan)
       HELIUS_API_KEY: ${HELIUS_API_KEY}
+      ALCHEMY_API_KEY: ${ALCHEMY_API_KEY}
+      # RPC behaviour (parity with tested localhost build)
+      USE_PUBLIC_RPC: ${USE_PUBLIC_RPC}
+      SOLANA_RPC_ENDPOINTS: ${SOLANA_RPC_ENDPOINTS}
+      GIT_SHA: ${GIT_SHA}
       # CORS
       CORS_ORIGINS: ${CORS_ORIGINS}
       CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX}

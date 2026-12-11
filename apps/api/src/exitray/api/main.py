@@ -497,11 +497,27 @@ def health_alias() -> dict[str, object]:
     return health()
 
 
+def _git_sha() -> str:
+    """Build git SHA injected via GIT_SHA env (Dockerfile ARG); never a secret."""
+    return os.environ.get("GIT_SHA", "unknown")
+
+
+@app.get("/v1/version")
+def version() -> dict[str, object]:
+    """Release verification: deployed SHA must equal the tested commit."""
+    return {
+        "version": __version__,
+        "git_sha": _git_sha(),
+        "risk_config_version": RISK_CONFIG_VERSION,
+    }
+
+
 @app.get("/v1/health")
 def health() -> dict[str, object]:
     return {
         "status": "ok",
         "version": __version__,
+        "git_sha": _git_sha(),
         "risk_config_version": RISK_CONFIG_VERSION,
         "cache_ttl_s": REPORT_CACHE_TTL_S,
         "chains": [

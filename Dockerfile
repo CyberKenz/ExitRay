@@ -28,11 +28,16 @@ RUN uv sync --frozen --no-dev
 # ---------- Runtime stage ----------
 FROM python:3.12-slim-bookworm
 
+# Build SHA for /v1/version release verification (not a secret):
+#   docker build --build-arg GIT_SHA=$(git rev-parse HEAD) .
+ARG GIT_SHA=unknown
+
 # PORT is overridable; SnapDeploy health checks expect 3000.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     APP_ENV=production \
     PORT=3000 \
+    GIT_SHA=$GIT_SHA \
     PATH="/app/.venv/bin:$PATH" \
     PYTHONPATH=/app/src
 
