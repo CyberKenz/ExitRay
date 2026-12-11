@@ -35,6 +35,7 @@ from exitray.ports.deep import (
 DEFAULT_PUBLIC_ENDPOINTS: tuple[str, ...] = (
     "https://api.mainnet-beta.solana.com",
     "https://solana-rpc.publicnode.com",
+    "https://public-api.ankr.com/solana",  # Ankr public (no key required for basic calls)
 )
 
 # Per-request budget: the whole deep scan is additionally capped by the API.
@@ -108,6 +109,10 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         custom = os.environ.get("SOLANA_RPC_URL", "").strip()
         if custom:
             endpoints.append(custom)
+        # Ankr with API key (higher priority than public)
+        ankr_key = os.environ.get("ANKR_API_KEY", "").strip()
+        if ankr_key:
+            endpoints.append(f"https://public-api.ankr.com/solana?api_key={ankr_key}")
         # SOLANA_RPC_ENDPOINTS takes priority over defaults
         env_eps = _parse_endpoints(os.environ.get("SOLANA_RPC_ENDPOINTS"))
         if env_eps:
@@ -125,9 +130,10 @@ class HeliusDeepScanAdapter(DeepScanProvider):
         if not hasattr(HeliusDeepScanAdapter, "_logged_endpoints"):
             HeliusDeepScanAdapter._logged_endpoints = True
             logging.getLogger(__name__).info(
-                "RPC endpoints configured: %s (helius=%s use_public=%s)",
+                "RPC endpoints configured: %s (helius=%s ankr=%s use_public=%s)",
                 [self._host(e) for e in ordered],
                 bool(key),
+                bool(ankr_key),
                 use_public,
             )
         return ordered or list(DEFAULT_PUBLIC_ENDPOINTS)
