@@ -17,8 +17,8 @@ services:
       DATABASE_URL: ${DATABASE_URL}
       # Security
       DEVICE_SECRET: ${DEVICE_SECRET}
-      # API Keys (Helius kosong untuk pakai RPC publik)
-      HELIUS_API_KEY: ""
+      # API Keys (Helius Free Plan - 1M credits/bulan)
+      HELIUS_API_KEY: ${HELIUS_API_KEY}
       # CORS
       CORS_ORIGINS: ${CORS_ORIGINS}
       CORS_ORIGIN_REGEX: ${CORS_ORIGIN_REGEX}
