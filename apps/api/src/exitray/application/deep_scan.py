@@ -18,6 +18,7 @@ from exitray.ports.deep import (
     ConcentrationMetrics,
     CPMMWaterfall,
     DeepScanResult,
+    HolderInfo,
     LaunchCohort,
 )
 from exitray.ports.pool import PoolInfo
@@ -116,7 +117,7 @@ class DeepScanService:
         if not allowed:
             raise QuotaExceededError(error)
 
-        holders: list = []
+        holders: list[HolderInfo] = []
         warning: str | None = None
         partial = False
 
