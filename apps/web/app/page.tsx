@@ -59,6 +59,13 @@ export default function Home() {
     document.title = copy.docTitle;
   }, [lang, copy.docTitle]);
 
+  // Warm the free-tier backend while the visitor pastes a mint. A sleeping
+  // container takes up to ~2 minutes to wake; this starts the wake on page
+  // load instead of on submit. Failures are harmless — the scan surfaces them.
+  useEffect(() => {
+    void fetch(`${API_BASE}/health`, { cache: "no-store" }).catch(() => {});
+  }, []);
+
   // Hide navbar on scroll down past 100px, show on scroll up.
   useEffect(() => {
     let lastScrollY = window.scrollY;
@@ -113,9 +120,10 @@ export default function Home() {
     setStatus({ kind: "scanning", mint: target });
 
     const controller = new AbortController();
-    // 75s: covers a free-tier cold start (~60s) with headroom. The request
-    // is aborted after this and surfaced as an error — never infinite loading.
-    const timeout = setTimeout(() => controller.abort(), 75000);
+    // 150s: a sleeping free-tier container can take 60–120s to wake. The
+    // request is aborted after this and surfaced as an error — never
+    // infinite loading.
+    const timeout = setTimeout(() => controller.abort(), 150000);
     let outcome: "ready" | "error" = "error";
 
     try {
