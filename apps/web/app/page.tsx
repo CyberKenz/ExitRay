@@ -20,6 +20,10 @@ import { isReport } from "@/lib/guards";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8001";
 const LANG_STORAGE_KEY = "exitray.lang";
+// Free-tier cold start: SnapDeploy answers with a 503 "waking up" page that
+// carries no CORS headers, so the browser reports it as a network failure.
+// Retry on a growing delay for ~105s instead of giving up after two attempts.
+const RETRY_DELAYS_MS = [5000, 10000, 15000, 20000, 25000, 30000];
 
 type Phase = "idle" | "loading" | "error" | "ready";
 
@@ -134,6 +138,12 @@ export default function Home() {
       const body = (await resp.json().catch(() => null)) as unknown;
 
       if (!resp.ok) {
+        // 502/503/504 usually mean the free container is still waking.
+        if ([502, 503, 504].includes(resp.status) && attempt < RETRY_DELAYS_MS.length) {
+          keepFocusOnRetry.current = restoreFocusToStatus.current;
+          setTimeout(() => void scan(undefined, attempt + 1), RETRY_DELAYS_MS[attempt]);
+          return;
+        }
         const problem = (body ?? {}) as Partial<ProblemDetails>;
         // Server RFC 9457 messages are English and shown as-is; only our own
         // fallbacks go through the dictionary.
@@ -161,12 +171,12 @@ export default function Home() {
       const aborted =
         (err instanceof DOMException && err.name === "AbortError") ||
         (err instanceof Error && err.name === "AbortError");
-      // Retry only connection-level failures (backend still waking). A
-      // timeout is terminal: retrying several 75s attempts reads as stuck.
-      if (!aborted && attempt < 2) {
+      // Retry connection-level failures (backend still waking) on a growing
+      // delay. A timeout is terminal: retrying several 150s attempts reads as
+      // stuck.
+      if (!aborted && attempt < RETRY_DELAYS_MS.length) {
         keepFocusOnRetry.current = restoreFocusToStatus.current;
-        const delays = [5000, 15000];
-        setTimeout(() => void scan(undefined, attempt + 1), delays[attempt]);
+        setTimeout(() => void scan(undefined, attempt + 1), RETRY_DELAYS_MS[attempt]);
         return;
       }
       setError({ fallback: "network" });
