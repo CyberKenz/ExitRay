@@ -91,10 +91,20 @@ make deploy-check
 
 ### Frontend (Vercel)
 
-Import repo, root directory `apps/web`, set `NEXT_PUBLIC_API_BASE` ke URL
-backend HTTPS SnapDeploy (bukan `NEXT_PUBLIC_API_URL`), lalu deploy.
-Setelah URL backend final diketahui, pastikan `CORS_ORIGINS` backend memuat
-domain frontend dan redeploy backend bila perlu.
+Root directory `apps/web`. Produksi memakai proxy same-origin agar browser
+tidak memanggil SnapDeploy lintas asal (503 "waking up" jadi terbaca, bukan
+`net::ERR_FAILED`):
+
+```dotenv
+NEXT_PUBLIC_API_BASE=/api/backend
+API_PROXY_TARGET=https://<backend>.containers.snapdeploy.app
+```
+
+Keduanya build-time. `next.config.ts` memetakan `/api/backend/:path*` ke
+`API_PROXY_TARGET`. Untuk dev lokal, `.env.local` boleh memakai URL absolut
+`http://localhost:8001` dan rewrite tidak aktif. Setelah URL backend final
+diketahui, pastikan `CORS_ORIGINS` backend memuat domain frontend (masih
+berguna untuk pemanggilan langsung) dan redeploy backend bila perlu.
 
 ### Bootstrap database & rollback
 

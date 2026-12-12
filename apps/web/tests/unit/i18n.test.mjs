@@ -36,6 +36,19 @@ describe("pageCopy", () => {
     assert.ok(!pageCopy.id.form.wakingHint.includes("—"));
   });
 
+  test("error.waking is defined and renders for the waking fallback", () => {
+    assert.ok(pageCopy.en.error.waking);
+    assert.ok(pageCopy.id.error.waking);
+    assert.equal(
+      renderErrorMessage(pageCopy.en, { fallback: "waking" }),
+      pageCopy.en.error.waking,
+    );
+    assert.equal(
+      renderErrorMessage(pageCopy.id, { fallback: "waking" }),
+      pageCopy.id.error.waking,
+    );
+  });
+
   test("reportCopy partialNote includes pct and missing, no em dash", () => {
     const en = reportCopy.en.risk.partialNote(15, "Drift");
     const id = reportCopy.id.risk.partialNote(15, "Drift");

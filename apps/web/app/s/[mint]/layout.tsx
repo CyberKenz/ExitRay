@@ -1,7 +1,12 @@
 import type { ReactNode } from "react";
 import { isShareEnvelope } from "@/lib/guards";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
+// Metadata runs on the server, where a relative NEXT_PUBLIC_API_BASE (the
+// same-origin browser proxy) cannot be fetched. Use the proxy target directly.
+const API_BASE =
+  (process.env.API_PROXY_TARGET ?? "").trim().replace(/\/+$/, "") ||
+  process.env.NEXT_PUBLIC_API_BASE ||
+  "";
 
 export async function generateMetadata({
   params,

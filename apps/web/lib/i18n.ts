@@ -12,6 +12,7 @@ export type StatusState =
   | { kind: "partial"; code?: string; warning?: string }
   | { kind: "failed"; code?: string }
   | { kind: "unexpected" }
+  | { kind: "waking" }
   | { kind: "network" };
 
 /**
@@ -21,7 +22,7 @@ export type StatusState =
 export type ScanError = {
   code?: string;
   detail?: string;
-  fallback: "requestFailed" | "unexpected" | "network" | "invalidMint" | "evmNotSupported";
+  fallback: "requestFailed" | "unexpected" | "network" | "waking" | "invalidMint" | "evmNotSupported";
   httpStatus?: number;
 };
 
@@ -111,6 +112,7 @@ export type PageCopy = {
     partial: (code?: string, warning?: string) => string;
     failed: (code?: string) => string;
     unexpected: string;
+    waking: string;
     network: string;
   };
   panel: {
@@ -135,6 +137,7 @@ export type PageCopy = {
     requestFailed: (status: number) => string;
     unexpected: string;
     network: string;
+    waking: string;
     caNotRecognized: string;
     providerUnavailable: string;
     evmNotSupported: string;
@@ -259,6 +262,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       failed: (code) => (code ? `Scan failed: ${code}` : "Scan failed."),
       unexpected: "Scan failed: unexpected response.",
       network: "Scan failed: network error.",
+      waking: "Backend is still waking up. Wait about a minute, then retry.",
     },
     panel: {
       idleTitle: "No report yet",
@@ -306,6 +310,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       requestFailed: (status) => `Request failed (HTTP ${status}).`,
       unexpected: "Unexpected response shape from the API.",
       network: "Network error: the API did not respond. Try again shortly.",
+      waking: "The backend is still waking up and did not answer in time. Wait about a minute, then retry.",
       caNotRecognized:
         "Address not recognized or not supported yet. Check the address, or try a Solana, Base, or BNB Chain token.",
       providerUnavailable: "Data source is busy right now. Try again in a moment.",
@@ -434,6 +439,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       failed: (code) => (code ? `Pemindaian gagal: ${code}` : "Pemindaian gagal."),
       unexpected: "Pemindaian gagal: respons tidak terduga.",
       network: "Pemindaian gagal: kesalahan jaringan.",
+      waking: "Backend masih bangun. Tunggu sekitar satu menit, lalu coba lagi.",
     },
     panel: {
       idleTitle: "Belum ada laporan",
@@ -481,6 +487,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       requestFailed: (status) => `Permintaan gagal (HTTP ${status}).`,
       unexpected: "Bentuk respons API tidak terduga.",
       network: "Kesalahan jaringan: API tidak merespons. Coba lagi sebentar.",
+      waking: "Backend masih bangun dan belum merespons tepat waktu. Tunggu sekitar satu menit, lalu coba lagi.",
       caNotRecognized:
         "Alamat tidak dikenali atau belum didukung. Periksa alamat, atau coba token Solana, Base, atau BNB Chain.",
       providerUnavailable: "Sumber data sedang sibuk. Coba lagi sebentar.",
@@ -561,6 +568,8 @@ export function renderErrorMessage(copy: PageCopy, error: ScanError): string {
       return copy.error.requestFailed(error.httpStatus ?? 0);
     case "unexpected":
       return copy.error.unexpected;
+    case "waking":
+      return copy.error.waking;
     case "evmNotSupported":
       return copy.error.evmNotSupported;
     default:

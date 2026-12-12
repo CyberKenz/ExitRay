@@ -18,7 +18,9 @@ export function middleware(request: NextRequest) {
       process.env.NEXT_PUBLIC_API_BASE || apiOrigin,
     ).origin;
   } catch {
-    // Keep the localhost fallback if the env value is malformed.
+    // Same-origin proxy mode (`/api/backend`): new URL throws. 'self' in
+    // connect-src already covers it, so drop the extra origin.
+    apiOrigin = "";
   }
 
   // React Refresh uses eval in development only; production stays strict.

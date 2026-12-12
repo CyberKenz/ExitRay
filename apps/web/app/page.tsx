@@ -21,12 +21,13 @@ import { isReport } from "@/lib/guards";
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 const LANG_STORAGE_KEY = "exitray.lang";
 const DEVICE_STORAGE_KEY = "exitray.deviceId";
-// Absolute scan budget: first result <=3s, complete <=15s, hard stop 25s.
-// Connection retries (backend waking) share this same 25s deadline — after
-// it the UI shows a classified error with a manual retry instead of
-// loading forever.
-const TOTAL_TIMEOUT_MS = 25000;
-const RETRY_DELAYS_MS = [1000, 2000, 3000, 5000];
+// Scan budget: healthy first result <=3s, complete <=15s. The hard stop is
+// 3 minutes because the free-tier backend sleeps and needs 60-120s to wake.
+// Retries share one deadline held in scanDeadlineRef, so a wake that outlasts
+// the budget ends in a classified "still waking" message, never a hang.
+const TOTAL_TIMEOUT_MS = 180000;
+const RETRY_DELAY_MS = 5000;
+const RETRYABLE_STATUSES = [502, 503, 504];
 // Deep scan polling config
 const POLL_INTERVAL_MS = 2000;
 const POLL_MAX_ATTEMPTS = 20; // ~40s max
@@ -85,6 +86,9 @@ export default function Home() {
   const restoreFocusToStatus = useRef(false);
   const keepFocusOnRetry = useRef(false);
   const pollAbortRef = useRef<AbortController | null>(null);
+  // One deadline per user scan, shared by every retry. A retry must not
+  // restart the clock or a sleeping backend could keep it loading forever.
+  const scanDeadlineRef = useRef<number | null>(null);
   // Generation counter: authoritative poll cancellation. The AbortController
   // ref alone is unreliable because pollDeepScan clears it in its finally.
   const pollGenRef = useRef(0);
@@ -343,9 +347,12 @@ export default function Home() {
     setStatus({ kind: "scanning", mint: target });
 
     const startTime = Date.now();
-    const deadline = startTime + TOTAL_TIMEOUT_MS;
-    // Per-attempt timeout: never more than 10s, and never past the deadline.
-    const attemptTimeoutMs = Math.min(10000, deadline - startTime);
+    if (attempt === 0 || scanDeadlineRef.current === null) {
+      scanDeadlineRef.current = startTime + TOTAL_TIMEOUT_MS;
+    }
+    const deadline = scanDeadlineRef.current;
+    // Per-attempt timeout: never more than 15s, and never past the deadline.
+    const attemptTimeoutMs = Math.max(1, Math.min(15000, deadline - startTime));
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), attemptTimeoutMs);
     let outcome: "ready" | "error" | "deep_scan" = "error";
@@ -358,19 +365,23 @@ export default function Home() {
       const body = (await resp.json().catch(() => null)) as unknown;
 
       if (!resp.ok) {
-        // 502/503/504 usually mean the free container is still waking. Retry
-        // until the total deadline is reached.
+        // 502/503/504 mean the free container is still waking. Retry until
+        // the shared deadline instead of reporting a network error early.
         if (
-          [502, 503, 504].includes(resp.status) &&
-          attempt < RETRY_DELAYS_MS.length &&
+          RETRYABLE_STATUSES.includes(resp.status) &&
           Date.now() < deadline
         ) {
           keepFocusOnRetry.current = restoreFocusToStatus.current;
-          const delay = Math.min(
-            RETRY_DELAYS_MS[attempt],
-            deadline - Date.now(),
-          );
+          const delay = Math.min(RETRY_DELAY_MS, deadline - Date.now());
           setTimeout(() => void scan(undefined, attempt + 1), delay);
+          return;
+        }
+        // Deadline reached with a wake status: say the backend is still
+        // waking, not that the API did not respond.
+        if (resp.status === 503) {
+          setError({ fallback: "waking" });
+          setPhase("error");
+          setStatus({ kind: "waking" });
           return;
         }
         const problem = (body ?? {}) as Partial<ProblemDetails>;
@@ -413,17 +424,12 @@ export default function Home() {
       }
     } catch (err) {
       // Retry connection-level failures and per-attempt timeouts (backend
-      // still waking) until the total deadline. The per-attempt AbortError
-      // is retryable; only the overall deadline is terminal.
-      if (
-        attempt < RETRY_DELAYS_MS.length &&
-        Date.now() < deadline
-      ) {
+      // still waking) until the shared deadline. Only the deadline is
+      // terminal: the wake page carries no CORS headers on a direct call,
+      // which surfaces here as a TypeError.
+      if (Date.now() < deadline) {
         keepFocusOnRetry.current = restoreFocusToStatus.current;
-        const delay = Math.min(
-          RETRY_DELAYS_MS[attempt],
-          deadline - Date.now(),
-        );
+        const delay = Math.min(RETRY_DELAY_MS, deadline - Date.now());
         setTimeout(() => void scan(undefined, attempt + 1), delay);
         return;
       }

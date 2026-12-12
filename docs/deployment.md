@@ -23,6 +23,10 @@ Catatan:
 
 - Key provider hanya ada di env backend. Frontend tidak pernah memanggil provider.
 - `NEXT_PUBLIC_API_BASE` bersifat build-time: ganti domain berarti rebuild image web.
+- Produksi Vercel memakai proxy same-origin: `NEXT_PUBLIC_API_BASE=/api/backend`
+  dan `API_PROXY_TARGET=https://<backend>.containers.snapdeploy.app`. Rewrite
+  Next (`next.config.ts`) meneruskan `/api/backend/:path*` ke target. Ini
+  menghapus CORS dari jalur scan dan membuat halaman 503 "waking up" terbaca.
 - Untuk staging, pakai key dan database terpisah; jangan pakai key prod.
 
 ## 2. Build image (dari root repo)

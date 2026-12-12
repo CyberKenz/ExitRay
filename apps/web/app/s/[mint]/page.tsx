@@ -70,6 +70,16 @@ export default function SharePage() {
     setError(null);
 
     let cleanup: (() => void) | undefined;
+    // Backend may be asleep: retry with backoff (5s, 20s, 45s) covering the
+    // wake window, whether the wake page arrives as a 503 or a CORS failure.
+    const retryDelays = [5000, 20000, 45000];
+    const scheduleRetry = (attempt: number) => {
+      if (attempt >= retryDelays.length) return false;
+      setTimeout(() => {
+        cleanup = load(attempt + 1);
+      }, retryDelays[attempt]);
+      return true;
+    };
     const load = (attempt: number) => {
       const controller = new AbortController();
       // 120s: free-tier backend may sleep; wake can exceed 45s.
@@ -81,13 +91,21 @@ export default function SharePage() {
         .then(async (resp) => {
           const body = (await resp.json().catch(() => null)) as unknown;
           if (!resp.ok) {
+            if ([502, 503, 504].includes(resp.status) && scheduleRetry(attempt)) {
+              return;
+            }
             const problem = (body ?? {}) as Record<string, unknown>;
             const code = typeof problem.code === "string" ? problem.code : undefined;
             const detail = typeof problem.detail === "string" ? problem.detail : undefined;
             const err: ScanError = {
               code,
               detail,
-              fallback: code === "EVM_NOT_SUPPORTED" ? "evmNotSupported" : "requestFailed",
+              fallback:
+                resp.status === 503
+                  ? "waking"
+                  : code === "EVM_NOT_SUPPORTED"
+                    ? "evmNotSupported"
+                    : "requestFailed",
               httpStatus: resp.status,
             };
             setError(err);
@@ -104,16 +122,7 @@ export default function SharePage() {
           setPhase({ kind: "ready" });
         })
         .catch(() => {
-          if (attempt < 3) {
-            // Backend may have been asleep (503 without CORS headers
-            // blocks the fetch). Retry with backoff (5s, 20s, 45s)
-            // covering the ~60s wake window.
-            const delays = [5000, 20000, 45000];
-            setTimeout(() => {
-              cleanup = load(attempt + 1);
-            }, delays[attempt]);
-            return;
-          }
+          if (scheduleRetry(attempt)) return;
           const err: ScanError = { fallback: "network" };
           setError(err);
           setPhase({ kind: "error", error: err });

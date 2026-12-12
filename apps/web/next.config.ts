@@ -10,10 +10,27 @@ export default function nextConfig(phase: string): NextConfig {
   if (phase === PHASE_PRODUCTION_BUILD && !process.env.NEXT_PUBLIC_API_BASE) {
     throw new Error("NEXT_PUBLIC_API_BASE is required for production builds");
   }
+  // Same-origin mode: the browser calls /api/backend/* on our own origin and
+  // Next proxies to the API. This removes CORS from the scan path, and a
+  // SnapDeploy 503 "waking up" page becomes readable JSON-status instead of
+  // an opaque net::ERR_FAILED.
+  const apiProxyTarget = process.env.API_PROXY_TARGET?.trim().replace(/\/+$/, "") ?? "";
+  const usesSameOriginProxy = (process.env.NEXT_PUBLIC_API_BASE ?? "").trim().startsWith("/");
+  if (phase === PHASE_PRODUCTION_BUILD && usesSameOriginProxy && !apiProxyTarget) {
+    throw new Error(
+      "API_PROXY_TARGET is required when NEXT_PUBLIC_API_BASE is a same-origin path",
+    );
+  }
   return {
     distDir: process.env.NEXT_DIST_DIR ?? ".next",
     poweredByHeader: false,
     output: "standalone",
+    // External rewrite, evaluated at build time. Empty when the app calls the
+    // API directly (local dev, or an absolute NEXT_PUBLIC_API_BASE).
+    rewrites: async () =>
+      apiProxyTarget
+        ? [{ source: "/api/backend/:path*", destination: `${apiProxyTarget}/:path*` }]
+        : [],
     env: {
       NEXT_PUBLIC_API_BASE: process.env.NEXT_PUBLIC_API_BASE || "",
     },
