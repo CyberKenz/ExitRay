@@ -22,10 +22,10 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 const LANG_STORAGE_KEY = "exitray.lang";
 const DEVICE_STORAGE_KEY = "exitray.deviceId";
 // Scan budget: healthy first result <=3s, complete <=15s. The hard stop is
-// 3 minutes because the free-tier backend sleeps and needs 60-120s to wake.
-// Retries share one deadline held in scanDeadlineRef, so a wake that outlasts
-// the budget ends in a classified "still waking" message, never a hang.
-const TOTAL_TIMEOUT_MS = 180000;
+// 7 minutes because the free-tier backend sleeps and measured cold wake is
+// ~5-6 minutes. Retries share one deadline held in scanDeadlineRef, so a wake
+// that outlasts the budget ends in a classified "still waking" message.
+const TOTAL_TIMEOUT_MS = 420000;
 const RETRY_DELAY_MS = 5000;
 const RETRYABLE_STATUSES = [502, 503, 504];
 // Deep scan polling config
