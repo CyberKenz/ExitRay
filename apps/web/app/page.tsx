@@ -17,7 +17,7 @@ import {
   type StatusState,
 } from "@/lib/i18n";
 import { isReport } from "@/lib/guards";
-import { ensureBackendAwake, requestWake } from "@/lib/backend-wake";
+import { ensureBackendAwake, requestWake, waitForBackend } from "@/lib/backend-wake";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 const LANG_STORAGE_KEY = "exitray.lang";
@@ -82,6 +82,9 @@ export default function Home() {
   const [status, setStatus] = useState<StatusState>({ kind: "idle" });
   const [navHidden, setNavHidden] = useState(false);
   const [deepScan, setDeepScan] = useState<DeepScanState | null>(null);
+  // True once /api/wake reports the backend ready. Gates non-critical
+  // backend reads (the metrics ticker) so they never hit a sleeping container.
+  const [backendReady, setBackendReady] = useState(false);
   // Synchronous guard: two submits in the same tick must yield one request.
   const scanInFlight = useRef(false);
   const restoreFocusToStatus = useRef(false);
@@ -110,10 +113,26 @@ export default function Home() {
 
   // Start the free-tier backend while the visitor pastes a mint. The container
   // sleeps after ~15 min idle; /api/wake sends SnapDeploy's wake signal
-  // server-side on page load instead of waiting for submit. Failures are
-  // harmless because the scan gate retries the same route.
+  // server-side on page load instead of waiting for submit. When the container
+  // is cold, keep polling the same route so non-critical reads (ticker) stay
+  // gated until the API genuinely answers. Failures are harmless: the scan
+  // gate repeats the same flow with its own deadline.
   useEffect(() => {
-    void requestWake();
+    let cancelled = false;
+    void (async () => {
+      const wake = await requestWake();
+      if (cancelled) return;
+      if (wake.ok) {
+        setBackendReady(true);
+        return;
+      }
+      if (wake.detail) return; // platform refused (e.g. quota)
+      const result = await waitForBackend(Date.now() + 180000, () => cancelled);
+      if (!cancelled && result.ok) setBackendReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Hide navbar on scroll down past 100px, show on scroll up.
@@ -368,6 +387,7 @@ export default function Home() {
           setStatus({ kind: "waking" });
           return;
         }
+        setBackendReady(true);
       }
       setStatus({ kind: "scanning", mint: target });
 
@@ -432,11 +452,29 @@ export default function Home() {
       setReport(body);
       setPhase("ready");
       setStatus({ kind: "ready" });
+      setBackendReady(true);
 
       // Start deep scan in background. A deep-scan failure must never
       // discard the light report already on screen: degrade to partial.
+      // Retry the start on a wake-status/network error: right after a cold
+      // wake one edge can still answer 503 for a few seconds even though
+      // the light report already succeeded on another edge.
       try {
-        const scanId = await startDeepScan(target);
+        let scanId: string | null = null;
+        for (let deepAttempt = 0; deepAttempt < 3 && !scanId; deepAttempt++) {
+          try {
+            scanId = await startDeepScan(target);
+          } catch (err) {
+            const status = (err as { status?: number } | null)?.status;
+            const retryable =
+              status === undefined || RETRYABLE_STATUSES.includes(status);
+            if (!retryable || deepAttempt === 2 || Date.now() >= deadline) {
+              throw err;
+            }
+            void requestWake();
+            await new Promise((r) => setTimeout(r, 3000));
+          }
+        }
         if (scanId) {
           setPhase("deep_scanning");
           setStatus({ kind: "deep_scanning", mint: target, stage: "starting", progress: 0 });
@@ -546,6 +584,7 @@ export default function Home() {
           mint={mint.trim()}
           errorCode={error?.code}
           lang={lang}
+          ready={backendReady}
         />
 
         <p

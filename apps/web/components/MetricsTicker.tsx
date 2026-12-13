@@ -16,6 +16,8 @@ type Props = {
   mint: string;
   errorCode?: string;
   lang: string;
+  /** Fetch /v1/health only after the backend wake gate says it is ready. */
+  ready?: boolean;
 };
 
 type HealthInfo = {
@@ -43,7 +45,7 @@ function chainDisplay(chains: string[] | undefined): string {
  * wider than the viewport; duration = group width / SPEED so motion speed
  * is constant at every viewport size. Animation is transform-only.
  */
-export function MetricsTicker({ lang }: Props) {
+export function MetricsTicker({ lang, ready = true }: Props) {
   const copy = pageCopy[lang as "en" | "id"].ticker;
   const l = copy.labels;
   const v = copy.values;
@@ -57,6 +59,9 @@ export function MetricsTicker({ lang }: Props) {
   // Risk config version / cache TTL / live chains come from the API health
   // endpoint (single source: config/risk.yaml + config/chains.yaml).
   useEffect(() => {
+    // On a cold free-tier container this request would hit the wake page and
+    // log a 503 in the console. Wait for the page-level wake gate instead.
+    if (!ready) return;
     let cancelled = false;
     fetch(`${API_BASE}/v1/health`)
       .then((r) => (r.ok ? r.json() : null))
@@ -75,7 +80,7 @@ export function MetricsTicker({ lang }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ready]);
 
   const items: Item[] = [
     { logo: true },
