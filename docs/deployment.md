@@ -27,6 +27,15 @@ Catatan:
   dan `API_PROXY_TARGET=https://<backend>.containers.snapdeploy.app`. Rewrite
   Next (`next.config.ts`) meneruskan `/api/backend/:path*` ke target. Ini
   menghapus CORS dari jalur scan dan membuat halaman 503 "waking up" terbaca.
+- Container SnapDeploy free tidur setelah 15 menit idle. Memanggil container
+  langsung (termasuk `/health`) tidak membangunkan; yang bekerja hanya
+  `POST https://snapdeploy.dev/api/public/wake/<subdomain>`. Route same-origin
+  `apps/web/app/api/wake/route.ts` melakukan itu dari server: `GET` memeriksa
+  `/health` target (2,5 dtk), `POST` mengirim sinyal wake (dedupe 30 dtk).
+  Klien (`lib/backend-wake.ts`) menunggu gate ini sebelum memanggil
+  `/api/backend`, jadi browser tidak pernah menerima 503 wake page. Wake
+  pertama setelah idle ~45-60 detik. Balasan `402` dari platform diteruskan
+  sebagai pesan error, bukan polling sampai timeout.
 - Untuk staging, pakai key dan database terpisah; jangan pakai key prod.
 
 ## 2. Build image (dari root repo)

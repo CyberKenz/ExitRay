@@ -6,6 +6,7 @@ import type { Lang } from "@/lib/lang";
 /** Language-independent status for the live status line. */
 export type StatusState =
   | { kind: "idle" }
+  | { kind: "starting" }
   | { kind: "scanning"; mint: string }
   | { kind: "deep_scanning"; mint: string; stage: string; progress: number }
   | { kind: "ready" }
@@ -106,6 +107,7 @@ export type PageCopy = {
   };
   status: {
     idle: string;
+    starting: string;
     scanning: (mint: string) => string;
     deep_scanning: (mint: string, stage: string, progress: number) => string;
     ready: string;
@@ -195,7 +197,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       emptyHint: "Paste a contract address to enable Scan.",
       submit: "Scan",
       submitting: "Scanning…",
-      wakingHint: "First scan can take a few minutes while the free backend wakes up. Please wait.",
+      wakingHint: "First visit after a pause can take about a minute while the free backend wakes. This page retries automatically.",
       deepScanHint: ({ stage, progress }) => `Deep scan: ${stage} (${progress}%)`,
     },
     ticker: {
@@ -250,6 +252,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
     },
     status: {
       idle: "Idle: paste a contract address to scan.",
+      starting: "Waking the free backend. This usually takes under a minute on the first visit.",
       scanning: (mint) =>
         `Scanning ${mint.slice(0, 8)}…: fetching pool and security modules.`,
       deep_scanning: (mint, stage, progress) =>
@@ -262,7 +265,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       failed: (code) => (code ? `Scan failed: ${code}` : "Scan failed."),
       unexpected: "Scan failed: unexpected response.",
       network: "Scan failed: network error.",
-      waking: "Backend is still waking up. Wait a few minutes, then retry.",
+      waking: "The backend did not become ready in time. Wait about a minute, then retry.",
     },
     panel: {
       idleTitle: "No report yet",
@@ -310,7 +313,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       requestFailed: (status) => `Request failed (HTTP ${status}).`,
       unexpected: "Unexpected response shape from the API.",
       network: "Network error: the API did not respond. Try again shortly.",
-      waking: "The backend is still waking up and did not answer in time. Wait a few minutes, then retry.",
+      waking: "The backend did not become ready in time. Wait about a minute, then retry.",
       caNotRecognized:
         "Address not recognized or not supported yet. Check the address, or try a Solana, Base, or BNB Chain token.",
       providerUnavailable: "Data source is busy right now. Try again in a moment.",
@@ -371,7 +374,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       emptyHint: "Tempel alamat kontrak agar tombol Pindai bisa dipakai.",
       submit: "Pindai",
       submitting: "Memindai…",
-      wakingHint: "Scan pertama bisa menunggu beberapa menit saat backend gratis bangun. Mohon tunggu.",
+      wakingHint: "Kunjungan pertama setelah jeda bisa menunggu sekitar satu menit saat backend gratis bangun. Halaman ini mencoba ulang otomatis.",
       deepScanHint: ({ stage, progress }) => `Deep scan: ${stage} (${progress}%)`,
     },
     ticker: {
@@ -427,6 +430,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
     },
     status: {
       idle: "Menunggu: tempel alamat kontrak untuk memindai.",
+      starting: "Membangunkan backend gratis. Biasanya kurang dari satu menit pada kunjungan pertama.",
       scanning: (mint) =>
         `Memindai ${mint.slice(0, 8)}…: mengambil modul pool dan keamanan.`,
       deep_scanning: (mint, stage, progress) =>
@@ -439,7 +443,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       failed: (code) => (code ? `Pemindaian gagal: ${code}` : "Pemindaian gagal."),
       unexpected: "Pemindaian gagal: respons tidak terduga.",
       network: "Pemindaian gagal: kesalahan jaringan.",
-      waking: "Backend masih bangun. Tunggu beberapa menit, lalu coba lagi.",
+      waking: "Backend belum siap tepat waktu. Tunggu sekitar satu menit, lalu coba lagi.",
     },
     panel: {
       idleTitle: "Belum ada laporan",
@@ -487,7 +491,7 @@ export const pageCopy: Record<Lang, PageCopy> = {
       requestFailed: (status) => `Permintaan gagal (HTTP ${status}).`,
       unexpected: "Bentuk respons API tidak terduga.",
       network: "Kesalahan jaringan: API tidak merespons. Coba lagi sebentar.",
-      waking: "Backend masih bangun dan belum merespons tepat waktu. Tunggu beberapa menit, lalu coba lagi.",
+      waking: "Backend belum siap tepat waktu. Tunggu sekitar satu menit, lalu coba lagi.",
       caNotRecognized:
         "Alamat tidak dikenali atau belum didukung. Periksa alamat, atau coba token Solana, Base, atau BNB Chain.",
       providerUnavailable: "Sumber data sedang sibuk. Coba lagi sebentar.",

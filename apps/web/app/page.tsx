@@ -17,6 +17,7 @@ import {
   type StatusState,
 } from "@/lib/i18n";
 import { isReport } from "@/lib/guards";
+import { ensureBackendAwake, requestWake } from "@/lib/backend-wake";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 const LANG_STORAGE_KEY = "exitray.lang";
@@ -107,11 +108,12 @@ export default function Home() {
     document.title = copy.docTitle;
   }, [lang, copy.docTitle]);
 
-  // Warm the free-tier backend while the visitor pastes a mint. A sleeping
-  // container takes up to ~2 minutes to wake; this starts the wake on page
-  // load instead of on submit. Failures are harmless — the scan surfaces them.
+  // Start the free-tier backend while the visitor pastes a mint. The container
+  // sleeps after ~15 min idle; /api/wake sends SnapDeploy's wake signal
+  // server-side on page load instead of waiting for submit. Failures are
+  // harmless because the scan gate retries the same route.
   useEffect(() => {
-    void fetch(`${API_BASE}/health`, { cache: "no-store" }).catch(() => {});
+    void requestWake();
   }, []);
 
   // Hide navbar on scroll down past 100px, show on scroll up.
@@ -344,20 +346,39 @@ export default function Home() {
     setError(null);
     setReport(null);
     setDeepScan(null);
-    setStatus({ kind: "scanning", mint: target });
 
     const startTime = Date.now();
     if (attempt === 0 || scanDeadlineRef.current === null) {
       scanDeadlineRef.current = startTime + TOTAL_TIMEOUT_MS;
     }
     const deadline = scanDeadlineRef.current;
-    // Per-attempt timeout: never more than 15s, and never past the deadline.
-    const attemptTimeoutMs = Math.max(1, Math.min(15000, deadline - startTime));
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), attemptTimeoutMs);
     let outcome: "ready" | "error" | "deep_scan" = "error";
+    let timeout: ReturnType<typeof setTimeout> | undefined;
 
     try {
+      // Wake gate: SnapDeploy only starts a sleeping container through its
+      // wake API. Polling the container itself returns 503 forever, so gate
+      // the report call on /api/wake and keep the browser console clean.
+      if (attempt === 0) {
+        setStatus({ kind: "starting" });
+        const gate = await ensureBackendAwake(deadline);
+        if (!gate.ok) {
+          setError({ fallback: "waking", detail: gate.detail });
+          setPhase("error");
+          setStatus({ kind: "waking" });
+          return;
+        }
+      }
+      setStatus({ kind: "scanning", mint: target });
+
+      // Per-attempt timeout starts after the gate: waiting for the backend
+      // must not consume the 15s fetch budget.
+      const attemptTimeoutMs = Math.max(
+        1,
+        Math.min(15000, deadline - Date.now()),
+      );
+      const controller = new AbortController();
+      timeout = setTimeout(() => controller.abort(), attemptTimeoutMs);
       const resp = await fetch(
         `${API_BASE}/v1/tokens/${encodeURIComponent(target)}/report`,
         { signal: controller.signal },
@@ -372,6 +393,9 @@ export default function Home() {
           Date.now() < deadline
         ) {
           keepFocusOnRetry.current = restoreFocusToStatus.current;
+          // A 503 here means the container slept between the gate and the
+          // call; re-arm the wake signal before the next attempt.
+          void requestWake();
           const delay = Math.min(RETRY_DELAY_MS, deadline - Date.now());
           setTimeout(() => void scan(undefined, attempt + 1), delay);
           return;
@@ -429,6 +453,7 @@ export default function Home() {
       // which surfaces here as a TypeError.
       if (Date.now() < deadline) {
         keepFocusOnRetry.current = restoreFocusToStatus.current;
+        void requestWake();
         const delay = Math.min(RETRY_DELAY_MS, deadline - Date.now());
         setTimeout(() => void scan(undefined, attempt + 1), delay);
         return;
@@ -450,7 +475,7 @@ export default function Home() {
         setStatus({ kind: "network" });
       }
     } finally {
-      clearTimeout(timeout);
+      if (timeout !== undefined) clearTimeout(timeout);
       scanInFlight.current = false;
       if (restoreFocusToStatus.current) {
         restoreFocusToStatus.current = false;

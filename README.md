@@ -106,6 +106,13 @@ Keduanya build-time. `next.config.ts` memetakan `/api/backend/:path*` ke
 diketahui, pastikan `CORS_ORIGINS` backend memuat domain frontend (masih
 berguna untuk pemanggilan langsung) dan redeploy backend bila perlu.
 
+Container free tidur setelah 15 menit idle dan hanya bangun lewat
+`POST https://snapdeploy.dev/api/public/wake/<subdomain>`; memanggil container
+langsung tetap 503. Route same-origin `app/api/wake` melakukan wake dari
+server dan menyediakan probe kesehatan. Klien menunggu probe itu sebelum
+memanggil `/api/backend`, sehingga tidak ada 503 wake page di console.
+Wake pertama ~45-60 detik.
+
 ### Bootstrap database & rollback
 
 1. Neon: buat project + database, ambil connection string. Jalankan bootstrap

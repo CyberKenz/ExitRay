@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 // Import via relative path (no alias resolution in node --test)
-import { pageCopy, renderErrorMessage } from "../../lib/i18n.ts";
+import { pageCopy, renderErrorMessage, renderStatus } from "../../lib/i18n.ts";
 import { isReport, isShareEnvelope } from "../../lib/guards.ts";
 import { reportCopy } from "../../lib/report-copy.ts";
 
@@ -34,6 +34,19 @@ describe("pageCopy", () => {
     assert.ok(pageCopy.id.form.wakingHint);
     assert.ok(!pageCopy.en.form.wakingHint.includes("—"));
     assert.ok(!pageCopy.id.form.wakingHint.includes("—"));
+  });
+
+  test("status.starting is defined and renders while the wake gate runs", () => {
+    assert.ok(pageCopy.en.status.starting);
+    assert.ok(pageCopy.id.status.starting);
+    assert.equal(
+      renderStatus(pageCopy.en, { kind: "starting" }),
+      pageCopy.en.status.starting,
+    );
+    assert.equal(
+      renderStatus(pageCopy.id, { kind: "starting" }),
+      pageCopy.id.status.starting,
+    );
   });
 
   test("error.waking is defined and renders for the waking fallback", () => {

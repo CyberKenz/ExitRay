@@ -18,7 +18,10 @@ export async function generateMetadata({
 
   try {
     const resp = await fetch(`${API_BASE}/v1/share/mint/${encodeURIComponent(decodedMint)}`, {
-      next: { revalidate: 3600 },
+      // Never cache the free-tier wake page: a 503 must not pin "Token Not
+      // Found" metadata for an hour after the container is awake again.
+      cache: "no-store",
+      signal: AbortSignal.timeout(3000),
     });
     if (!resp.ok) {
       return {

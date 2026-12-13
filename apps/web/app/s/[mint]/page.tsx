@@ -8,6 +8,7 @@ import { MetricsTicker } from "@/components/MetricsTicker";
 import { NavPill } from "@/components/NavPill";
 import type { Report } from "@/components/report-types";
 import { isShareEnvelope } from "@/lib/guards";
+import { ensureBackendAwake, requestWake } from "@/lib/backend-wake";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 const LANG_STORAGE_KEY = "exitray.lang";
@@ -69,13 +70,15 @@ export default function SharePage() {
     setPhase({ kind: "loading" });
     setError(null);
 
+    let disposed = false;
     let cleanup: (() => void) | undefined;
-    // Backend may be asleep: retry with backoff (5s, 20s, 45s) covering the
-    // wake window, whether the wake page arrives as a 503 or a CORS failure.
+    // Backend may be asleep: retry with backoff (5s, 20s, 45s) after the wake
+    // gate, whether the wake page arrives as a 503 or a connection failure.
     const retryDelays = [5000, 20000, 45000];
     const scheduleRetry = (attempt: number) => {
-      if (attempt >= retryDelays.length) return false;
+      if (attempt >= retryDelays.length || disposed) return false;
       setTimeout(() => {
+        if (disposed) return;
         cleanup = load(attempt + 1);
       }, retryDelays[attempt]);
       return true;
@@ -92,6 +95,7 @@ export default function SharePage() {
           const body = (await resp.json().catch(() => null)) as unknown;
           if (!resp.ok) {
             if ([502, 503, 504].includes(resp.status) && scheduleRetry(attempt)) {
+              void requestWake();
               return;
             }
             const problem = (body ?? {}) as Record<string, unknown>;
@@ -122,7 +126,10 @@ export default function SharePage() {
           setPhase({ kind: "ready" });
         })
         .catch(() => {
-          if (scheduleRetry(attempt)) return;
+          if (scheduleRetry(attempt)) {
+            void requestWake();
+            return;
+          }
           const err: ScanError = { fallback: "network" };
           setError(err);
           setPhase({ kind: "error", error: err });
@@ -135,8 +142,26 @@ export default function SharePage() {
       };
     };
 
-    cleanup = load(0);
-    return () => cleanup?.();
+    // Wake the free-tier backend first, then call the API only once its
+    // health probe answers. The old flow polled the sleeping container and
+    // logged a 503 for every retry.
+    const deadline = Date.now() + 180000;
+    void (async () => {
+      const gate = await ensureBackendAwake(deadline);
+      if (disposed) return;
+      if (!gate.ok) {
+        const err: ScanError = { fallback: "waking", detail: gate.detail };
+        setError(err);
+        setPhase({ kind: "error", error: err });
+        return;
+      }
+      cleanup = load(0);
+    })();
+
+    return () => {
+      disposed = true;
+      cleanup?.();
+    };
     // lang intentionally excluded: language only changes copy, not data.
   }, [mint]);
 
