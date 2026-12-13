@@ -16,7 +16,12 @@ import { resolveWakeTarget } from "@/lib/wake-target";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const PROBE_TIMEOUT_MS = 2500;
+// Probe a real app route, not /health: SnapDeploy can answer the platform
+// health check slightly before other paths stop serving the wake page. The
+// version endpoint is cheap, has no provider calls, and proves the API router
+// is serving JSON again.
+const PROBE_PATH = "/v1/version";
+const PROBE_TIMEOUT_MS = 4000;
 const WAKE_TIMEOUT_MS = 10000;
 // Coalesce callers that mount the page and submit within the same window.
 const WAKE_DEDUPE_MS = 30000;
@@ -34,11 +39,15 @@ interface WakeBody {
 
 async function probe(origin: string): Promise<boolean> {
   try {
-    const response = await fetch(`${origin}/health`, {
+    const response = await fetch(`${origin}${PROBE_PATH}`, {
       cache: "no-store",
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
-    return response.ok;
+    if (!response.ok) return false;
+    const body = (await response.json().catch(() => null)) as {
+      version?: unknown;
+    } | null;
+    return typeof body?.version === "string";
   } catch {
     return false;
   }

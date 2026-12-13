@@ -31,7 +31,8 @@ Catatan:
   langsung (termasuk `/health`) tidak membangunkan; yang bekerja hanya
   `POST https://snapdeploy.dev/api/public/wake/<subdomain>`. Route same-origin
   `apps/web/app/api/wake/route.ts` melakukan itu dari server: `GET` memeriksa
-  `/health` target (2,5 dtk), `POST` mengirim sinyal wake (dedupe 30 dtk).
+  `/v1/version` target (4 dtk; bukan `/health`, yang bisa siap sedikit lebih
+  dulu), `POST` mengirim sinyal wake (dedupe 30 dtk).
   Klien (`lib/backend-wake.ts`) menunggu gate ini sebelum memanggil
   `/api/backend`, jadi browser tidak pernah menerima 503 wake page. Wake
   pertama setelah idle ~45-60 detik. Balasan `402` dari platform diteruskan
